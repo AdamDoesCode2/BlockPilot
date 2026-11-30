@@ -29,7 +29,17 @@ public static class Tests {
     static Decision D(){return new Decision{action="move",direction="forward",duration_ms=30,dx=0,dy=0,slot=1,confidence=.9,reason="Clear floor ahead"};}
     static void Check(bool value,string name){if(!value)throw new Exception("FAIL: "+name);passed++;Console.WriteLine("PASS: "+name);}
     static void Reject(Action action,string name){try{action();}catch{passed++;Console.WriteLine("PASS: "+name);return;}throw new Exception("FAIL: "+name);}
-    public static void Main(){
+    [STAThread] public static void Main(){
+        using(var form=new PilotForm()){
+            System.Windows.Forms.Control install=null,update=null;
+            foreach(System.Windows.Forms.Control c in form.Controls){if(c.Text=="Install + desktop shortcut")install=c;if(c.Text.StartsWith("Updates: automatic downloads"))update=c;}
+            bool installClear=install!=null,updateClear=update!=null;
+            foreach(System.Windows.Forms.Control c in form.Controls){if(c is System.Windows.Forms.Label){if(install!=null&&c.Bounds.IntersectsWith(install.Bounds))installClear=false;if(update!=null&&c!=update&&c.Bounds.IntersectsWith(update.Bounds))updateClear=false;}}
+            Check(installClear,"install button is not covered by header labels");
+            Check(updateClear,"update status is not covered by header labels");
+        }
+        // These console tests await HTTP synchronously, without a WinForms message loop.
+        SynchronizationContext.SetSynchronizationContext(null);
         var bounds=new System.Drawing.Rectangle(100,100,800,600);
         Check(Policy.MouseStaysInside(bounds,new System.Drawing.Point(500,400),10,-10),"centered game mouse movement allowed");
         Check(!Policy.MouseStaysInside(bounds,new System.Drawing.Point(50,400),10,0),"pointer outside game rejected");

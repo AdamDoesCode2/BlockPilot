@@ -308,8 +308,8 @@ public class PilotForm : Form {
         Text="BlockPilot "+Updater.CurrentVersion+" | Local Minecraft controller"; ClientSize=new Size(1100,760);MinimumSize=new Size(850,620);BackColor=bg;ForeColor=ink;Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
         AutoScroll=true;AutoScrollMinSize=new Size(1100,760);
         Rectangle available=Screen.PrimaryScreen.WorkingArea;Size=new Size(Math.Min(1116,available.Width),Math.Min(799,available.Height));
-        Label title=LabelAt("BLOCKPILOT",24,18,600,36,22,ink); title.Font=new Font("Segoe UI Semibold",22);
-        LabelAt("Local vision. Short actions. You stay in control.",26,60,900,24,11,muted);
+        Label title=LabelAt("BLOCKPILOT",24,18,300,36,22,ink); title.Font=new Font("Segoe UI Semibold",22);
+        LabelAt("Local vision. Short actions. You stay in control.",26,60,570,24,11,muted);
         shortcutButton=ButtonAt("Install + desktop shortcut",350,14,260,()=>{SavePreferences();string target=Updater.InstallShortcut();Report("Installed at "+target+". Close this window and use the new BlockPilot desktop shortcut.");MessageBox.Show("Desktop shortcut created.\n\nClose this window, then launch BlockPilot from your desktop. Future updates keep that shortcut working.","BlockPilot installed");return Task.FromResult(0);});
         autoUpdates=new CheckBox{Left=625,Top=18,Width=230,Height=30,Text="Automatic downloads",Checked=preferences.automaticDownloads,ForeColor=ink};Controls.Add(autoUpdates);
         updateButton=ButtonAt("Check for updates",865,14,195,async()=>{if(pendingRelease!=null){if(busy)throw new Exception("Finish or stop the current session before installing an update.");SavePreferences();Updater.BeginApply(pendingRelease);Close();}else await CheckUpdates();});
@@ -440,6 +440,7 @@ public class PilotForm : Form {
             for(int n=5;n>0;n--){Report((live?"LIVE":"PREVIEW")+" starts in "+n+". Switch to Minecraft; release Alt/Ctrl/Shift. F8 cancels.");await Task.Delay(1000,token);}
             if(Native.GetForegroundWindow()!=target || !Native.IsGame(target))throw new Exception("Selected Minecraft window is not focused. Nothing was sent.");
             sessionEnd=Stopwatch.GetTimestamp()+120L*Stopwatch.Frequency;monitoring=live;
+            if(live)Report(Native.InputDiagnostics(target));
             int sent=0;string outcome="";
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();long observed=Stopwatch.GetTimestamp();string image;
@@ -460,8 +461,7 @@ public class PilotForm : Form {
                 }else{outcome=Policy.Describe(d)+". "+d.reason;Report("PREVIEW RESULT: "+outcome+" No controls sent.");}
                 await Task.Delay(200,token);
             }
-            Report(live?"LIVE FINISHED: "+sent+" input action(s) sent. "+outcome:"PREVIEW COMPLETE - no controls were sent. "+outcome);
-            System.Media.SystemSounds.Asterisk.Play();
+            Report(live?"LIVE FINISHED: "+sent+" input action(s) sent. Game effect is not verified. "+outcome:"PREVIEW COMPLETE - no controls were sent. "+outcome);
         }catch(Exception e){Report(Error(e));}finally{Finish();}
     }
 }

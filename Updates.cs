@@ -23,7 +23,7 @@ public class PilotSettings {
     public void Save(){File.WriteAllText(PathName,Ollama.Json().Serialize(this));}
 }
 public sealed class Updater : IDisposable {
-    public const string CurrentVersion="1.5";
+    public const string CurrentVersion="1.5.1";
     public const string SourceRoot="https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/";
     public const string ManifestUrl=SourceRoot+"updates/latest.json";
     readonly HttpClient http;

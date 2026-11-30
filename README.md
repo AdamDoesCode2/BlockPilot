@@ -1,11 +1,13 @@
-# BlockPilot 1.5
+# BlockPilot 1.5.1
+
+1.5.1 fixes title/subtitle labels covering the install button and update status. It removes the completion chime, which also played when no input was sent, and logs privilege diagnostics for live runs. The Minecraft camera issue remains unverified; this release does not claim to fix game input compatibility. Existing installations can use **Check for updates**, then **Install 1.5.1 & restart**.
 
 Portable Windows controller for Minecraft with local Ollama. No game mods, game-file edits, paid AI API, or administrator access required.
 
 ## Install once and create a desktop shortcut
 
 1. Download and extract the latest BlockPilot.zip. Close older copies.
-2. Open BlockPilot.exe and confirm the title says BlockPilot 1.5.
+2. Open BlockPilot.exe and confirm the title says BlockPilot 1.5.1.
 3. Click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
 4. Close the portable window and launch the desktop shortcut from now on.
 
