@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using BlockPilot;
+public class FakeControls : IControls {
+    public bool focused=true, emergency=false, loseFocusOnDown=false, failOnDown=false, loseFocusOnMove=false;
+    public int totalX,totalY;
+    public List<string> events=new List<string>();
+    public bool Focused{get{return focused;}}public bool Emergency{get{return emergency;}}
+    public void Key(int scan,bool down){events.Add("key:"+scan+":"+down);if(down&&loseFocusOnDown)focused=false;if(down&&failOnDown)throw new Exception("input failed");}
+    public void Mouse(uint flags,int x,int y){events.Add("mouse:"+flags);totalX+=x;totalY+=y;if((flags==2||flags==8)&&loseFocusOnDown)focused=false;if((flags&1)!=0&&loseFocusOnMove)focused=false;}
+}
+public class FakeHttp : HttpMessageHandler {
+    public string response, request; public Uri uri;
+    public FakeHttp(string r){response=r;}
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken t){uri=r.RequestUri;request=r.Content==null?null:await r.Content.ReadAsStringAsync();return new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(response)};}
+}
+public class UpdateHttp : HttpMessageHandler {
+    public byte[] bytes;public HttpStatusCode status=HttpStatusCode.OK;
+    public UpdateHttp(byte[] data){bytes=data;}
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken t){return Task.FromResult(new HttpResponseMessage(status){Content=new ByteArrayContent(bytes)});}
+}
+public static class Tests {
+    static int passed;
+    static Decision D(){return new Decision{action="move",direction="forward",duration_ms=30,dx=0,dy=0,slot=1,confidence=.9,reason="Clear floor ahead"};}
+    static void Check(bool value,string name){if(!value)throw new Exception("FAIL: "+name);passed++;Console.WriteLine("PASS: "+name);}
+    static void Reject(Action action,string name){try{action();}catch{passed++;Console.WriteLine("PASS: "+name);return;}throw new Exception("FAIL: "+name);}
+    public static void Main(){
+        var bounds=new System.Drawing.Rectangle(100,100,800,600);
+        Check(Policy.MouseStaysInside(bounds,new System.Drawing.Point(500,400),10,-10),"centered game mouse movement allowed");
+        Check(!Policy.MouseStaysInside(bounds,new System.Drawing.Point(50,400),10,0),"pointer outside game rejected");
+        Check(!Policy.MouseStaysInside(bounds,new System.Drawing.Point(895,400),10,0),"movement beyond right game edge rejected");
+        Check(!Policy.MouseStaysInside(bounds,new System.Drawing.Point(105,400),-10,0),"movement beyond left game edge rejected");
+        var j=Ollama.Json();string valid=j.Serialize(D());Check(Policy.Parse(valid).action=="move","valid response parsed");
+        Reject(()=>Policy.Parse("{\"action\":\"move\"}"),"missing fields rejected");
+        Reject(()=>Policy.Parse(valid.TrimEnd('}')+",\"command\":\"powershell\"}"),"extra command rejected");
+        Reject(()=>Policy.Parse("not JSON"),"rambling rejected");
+        Reject(()=>Policy.Parse(valid.Replace("\"duration_ms\":30","\"duration_ms\":30.5")),"fractional duration rejected");
+        Reject(()=>Policy.Parse(valid.Replace("\"confidence\":0.9","\"confidence\":\"0.9\"")),"coerced confidence rejected");
+        var d=D();d.action="shell";Reject(()=>Policy.Validate(d),"unknown action rejected");
+        d=D();d.action="look";Check(!Policy.HasInput(d),"zero camera movement recognized as no input");
+        d.dx=40;Check(Policy.HasInput(d)&&Policy.Describe(d).Contains("dx=40"),"camera movement reported explicitly");
+        d=D();d.duration_ms=0;Check(!Policy.HasInput(d),"zero-duration movement recognized as no input");
+        d=D();d.duration_ms=301;Reject(()=>Policy.Validate(d),"long hold rejected");
+        d=D();d.dx=121;Reject(()=>Policy.Validate(d),"large mouse movement rejected");
+        d=D();d.confidence=Double.NaN;Reject(()=>Policy.Validate(d),"NaN confidence rejected");
+        d=D();d.slot=0;Reject(()=>Policy.Validate(d),"invalid hotbar slot rejected");
+        Reject(()=>Policy.Gate(D(),false,true,false,20),"preview cannot send controls");
+        Reject(()=>Policy.Gate(D(),true,false,false,20),"wrong focus rejected");
+        Reject(()=>Policy.Gate(D(),true,true,true,20),"emergency stop rejected");
+        Reject(()=>Policy.Gate(D(),true,true,false,8001),"stale screenshot rejected");
+        d=D();d.confidence=.2;Reject(()=>Policy.Gate(d,true,true,false,1),"low confidence rejected");
+        var io=new FakeControls();var ex=new Executor(io);ex.Execute(D(),true,1,CancellationToken.None);Check(io.events.Count==2&&io.events[1]=="key:17:False","normal key released");
+        io=new FakeControls{loseFocusOnDown=true};ex=new Executor(io);Reject(()=>ex.Execute(D(),true,1,CancellationToken.None),"mid-action focus loss interrupts");Check(io.events[io.events.Count-1]=="key:17:False","focus loss releases held key");
+        io=new FakeControls{failOnDown=true};ex=new Executor(io);Reject(()=>ex.Execute(D(),true,1,CancellationToken.None),"input failure reported");Check(io.events[io.events.Count-1]=="key:17:False","failed input attempts release");
+        io=new FakeControls();ex=new Executor(io);var cts=new CancellationTokenSource();cts.Cancel();Reject(()=>ex.Execute(D(),true,1,cts.Token),"cancelled request blocked");Check(io.events.Count==0,"no late key after stop");
+        io=new FakeControls{loseFocusOnDown=true};ex=new Executor(io);d=D();d.action="attack";Reject(()=>ex.Execute(d,true,1,CancellationToken.None),"mouse interrupted");Check(io.events[io.events.Count-1]=="mouse:4","mouse released on interruption");
+        io=new FakeControls();ex=new Executor(io);d=D();d.action="look";d.dx=15;d.dy=-7;ex.Execute(d,true,1,CancellationToken.None);Check(io.events[0]=="mouse:8193","non-coalesced relative look sent");
+        Check(io.totalX==15&&io.totalY==-7,"smooth movement preserves exact signed distance");
+        Check(io.events.Count==12,"camera movement distributed over multiple frames");
+        io=new FakeControls{loseFocusOnMove=true};ex=new Executor(io);Reject(()=>ex.Execute(d,true,1,CancellationToken.None),"smooth camera stops on focus loss");Check(io.events.Count==1,"no additional mouse events after focus loss");
+        var fake=new FakeHttp("{\"message\":{\"content\":\"{\\\"reply\\\":\\\"hello\\\"}\"},\"done_reason\":\"stop\"}");
+        using(var api=new Ollama(fake)){api.Test("qwen3-vl:2b-instruct",CancellationToken.None).GetAwaiter().GetResult();Check(fake.uri.Host=="127.0.0.1","local endpoint only");Check(fake.request.Contains("\"num_predict\":32"),"test response token cap");}
+        fake=new FakeHttp(j.Serialize(new{message=new{content=valid},done_reason="stop"}));
+        using(var api=new Ollama(fake)){var answer=api.Decide("test","look","aGVsbG8=","",CancellationToken.None).GetAwaiter().GetResult();Check(answer.action=="move","structured API response handled");Check(fake.request.Contains("\"num_predict\":192")&&fake.request.Contains("\"keep_alive\":\"10m\""),"bounded generation and warm model");Check(fake.request.Contains("additionalProperties"),"schema sent to model");}
+        fake=new FakeHttp(j.Serialize(new{message=new{content=valid},done_reason="length"}));
+        using(var api=new Ollama(fake)){Reject(()=>api.Decide("test","look","image","",CancellationToken.None).GetAwaiter().GetResult(),"truncated responses never executed");}
+        fake=new FakeHttp("{\"models\":[{\"name\":\"local\"},{\"name\":\"remote\",\"remote_host\":\"https://example.com\"}]}");
+        using(var api=new Ollama(fake)){Check(api.Models(CancellationToken.None).GetAwaiter().GetResult().Count==1,"remote models excluded");}
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.INPUT))==(IntPtr.Size==8?40:28),"Windows input structure size");
+        Check(new PilotSettings().automaticDownloads,"automatic downloading enabled by default");
+        Check(Updater.VersionOf("1.5")==Updater.VersionOf("1.5.0"),"versions normalized without false update");
+        Reject(()=>Updater.VersionOf("../evil"),"version path traversal rejected");
+        string temp=Path.Combine(Environment.CurrentDirectory,"BlockPilotUpdateTests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(temp);
+        try{
+            string staged=Path.Combine(temp,"fixture.exe"),target=Path.Combine(temp,"BlockPilot.exe");
+            byte[] bytes=new byte[2048];bytes[0]=77;bytes[1]=90;bytes[100]=42;File.WriteAllBytes(staged,bytes);
+            var release=new ReleaseInfo{version="1.6",size=bytes.Length,sha256=Updater.Hash(staged),url=Updater.SourceRoot+"releases/1.6/BlockPilot.exe"};
+            Updater.Validate(release);Updater.Verify(staged,release);Check(true,"valid checksum verified");
+            release.url="https://evil.example/BlockPilot.exe";Reject(()=>Updater.Validate(release),"untrusted update origin rejected");release.url=Updater.SourceRoot+"releases/1.6/BlockPilot.exe";
+            release.sha256=new string('0',64);Reject(()=>Updater.Verify(staged,release),"checksum mismatch rejected");release.sha256=Updater.Hash(staged);
+            using(var update=new Updater(new UpdateHttp(bytes))){string downloaded=update.Download(release,temp,CancellationToken.None).GetAwaiter().GetResult();Check(Updater.Hash(downloaded)==release.sha256,"download staged and verified");}
+            File.WriteAllText(target,"OLD APP");File.WriteAllText(Path.Combine(temp,"BlockPilot-settings.json"),"SETTINGS");File.WriteAllText(Path.Combine(temp,"BlockPilot-diagnostics.txt"),"LOGS");
+            Updater.ReplaceInstalled(temp,staged,release);
+            Check(Updater.Hash(target)==release.sha256&&File.ReadAllText(Path.Combine(temp,"BlockPilot.previous.exe"))=="OLD APP","atomic replacement retains previous app");
+            Check(File.ReadAllText(Path.Combine(temp,"BlockPilot-settings.json"))=="SETTINGS"&&File.ReadAllText(Path.Combine(temp,"BlockPilot-diagnostics.txt"))=="LOGS","updates preserve settings and logs");
+            string link=Path.Combine(temp,"TestShortcut.lnk");
+            try{Check(Updater.CreateShortcut(target,temp,link)==target&&File.Exists(link),"Windows desktop-shortcut writer creates correct target");}
+            catch(System.Reflection.TargetInvocationException e){if(!(e.InnerException is System.Runtime.InteropServices.COMException))throw;Console.WriteLine("SKIP: Windows shortcut COM save unavailable in this execution environment ("+e.InnerException.HResult.ToString("X")+"). Verify desktop shortcut outside the sandbox.");}
+            release.sha256=new string('0',64);Reject(()=>Updater.ReplaceInstalled(temp,staged,release),"bad update rejected before replacement");Check(Updater.Hash(target)!=release.sha256,"installed app survives rejected update");release.sha256=Updater.Hash(staged);
+            using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.6","manifest parsed through HTTP");}
+            var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
+        }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
+        Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
+    }
+}

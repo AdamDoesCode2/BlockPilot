@@ -1,0 +1,6 @@
+.updates/
+BlockPilot-settings.json
+BlockPilot-diagnostics.txt
+BlockPilot.previous.exe
+BlockPilot.next.exe
+BlockPilotUpdateTests-*/
