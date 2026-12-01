@@ -112,14 +112,16 @@ public static class Tests {
             using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.7","manifest parsed through HTTP");}
             var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
         }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
-        var plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"Approach the tree\\\"}\"},\"done_reason\":\"stop\"}");
-        using(var planner=new Ollama(plannerHttp)){Check(planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult()=="Approach the tree","bounded planner goal parsed");Check(plannerHttp.request.Contains("\"num_predict\":96"),"planner output capped");}
+        var plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"Approach the tree\\\",\\\"reason\\\":\\\"Tree ahead across clear ground\\\"}\"},\"done_reason\":\"stop\"}");
+        using(var planner=new Ollama(plannerHttp)){Check(planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult()=="Approach the tree","bounded planner goal parsed");Check(plannerHttp.request.Contains("\"num_predict\":144"),"planner output capped");}
         plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"\\\"}\"},\"done_reason\":\"stop\"}");
         using(var planner=new Ollama(plannerHttp)){Reject(()=>planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult(),"empty planner goal rejected");}
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
+
 
 
 
