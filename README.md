@@ -64,3 +64,6 @@ Planner replies now require a brief visible-evidence explanation, shown in the d
 
 ## Extremely important: zero-input regressions (1.6.4)
 The observed planner/action disagreement repeatedly ended runs without input. Action requests now retain the original objective alongside the advisory subgoal. Regression coverage checks the objective is preserved and manual goals stay unchanged. Zero-input live completion is explicitly labeled IMPORTANT - NO INPUT SENT, and intermediate no-op decisions include their reason. Model correctness is not guaranteed; never bypass stop, stale-observation or input guards to force activity. Real-game objective completion remains unverified.
+
+## 1.6.5: highest-priority zero-input investigation
+All three observed 1.6.4 runs were PREVIEW; no live execution was requested. One was canceled with F8; another proposed a 10px turn; another returned zero look. Preview is now explicitly labeled NO INPUT. The enable-controls checkbox stays beside the action bar and Run remains disabled until enabled. Session logs include mode, model, planning mode and budget. Execution gates reject zero look/zero-duration input actions. Preview reports these as invalid model actions. This does not establish that visual reasoning or tree chopping is reliable. Tests use simulated model responses and do not prove in-game completion.

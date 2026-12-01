@@ -75,6 +75,7 @@ public static class Policy {
     public static void Gate(Decision d, bool live, bool focused, bool emergency, long ageMs) {
         Validate(d);
         if (!live) throw new Exception("Preview cannot send input.");
+        if(d.action!="wait" && d.action!="stop" && !HasInput(d))throw new Exception("Invalid model action: zero movement or zero duration. No input sent.");
         if (!focused || emergency) throw new OperationCanceledException("Stopped: focus changed or F8 pressed.");
         if (ageMs < 0 || ageMs > MaxAgeMs) throw new Exception("Observation is over 8 seconds old. Preview again to warm the model; live action discarded.");
         if (d.confidence < 0.65) throw new Exception("Low confidence: no input sent.");
@@ -340,7 +341,7 @@ public class PilotForm : Form {
         LabelAt("Step limit",433,404,80,25,10,muted);budget=new NumericUpDown{Left=516,Top=400,Width=70,Minimum=1,Maximum=30,Value=1};Controls.Add(budget);
         step=ButtonAt("Preview only (no controls)",26,445,220,async ()=>await Start(false));
         run=ButtonAt("Run LIVE (1 step)",260,445,245,async ()=>await Start(true));
-        budget.ValueChanged+=(s,e)=>run.Text="Run LIVE ("+budget.Value+" step"+(budget.Value==1?"":"s")+")";
+        budget.ValueChanged+=(s,e)=>UpdateRunState();armed.CheckedChanged+=(s,e)=>UpdateRunState();
         stop=ButtonAt("STOP  /  F8",520,445,190,()=>{Stop("Stopped by you.");return Task.FromResult(0);});stop.BackColor=Color.FromArgb(99,44,48);
         cameraTest=ButtonAt("Test camera (no AI)",730,445,330,async ()=>await TestInput(true));
         keyTest=ButtonAt("Test hotbar 2 (no AI)",730,395,330,async ()=>await TestInput(false));
@@ -351,7 +352,7 @@ public class PilotForm : Form {
         log=new TextBox{Left=394,Top=620,Width=666,Height=112,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=panel,ForeColor=muted,BorderStyle=BorderStyle.None};Controls.Add(log);
         foreach(Control c in Controls) if(c is TextBox || c is ComboBox || c is NumericUpDown){c.BackColor=panel;c.ForeColor=ink;}
         autoPlan=new CheckBox{Text="Auto-plan from my objective",Height=28,ForeColor=ink,Checked=preferences.autoPlan};
-        BuildWorkspace();
+        BuildWorkspace();UpdateRunState();
         goal.TextChanged+=(s,e)=>history.Clear();games.SelectedIndexChanged+=(s,e)=>history.Clear();models.SelectedIndexChanged+=(s,e)=>history.Clear();
         if(!String.IsNullOrWhiteSpace(preferences.model)){if(!models.Items.Contains(preferences.model))models.Items.Add(preferences.model);models.SelectedItem=preferences.model;}
         if(!String.IsNullOrWhiteSpace(preferences.goal))goal.Text=preferences.goal;
@@ -381,7 +382,7 @@ public class PilotForm : Form {
         Controls.Clear();AutoScroll=false;AutoScrollMinSize=Size.Empty;MinimumSize=new Size(900,700);
         ClientSize=new Size(1080,800);
         var root=Grid(1);root.Dock=DockStyle.Fill;root.Padding=new Padding(24);root.RowCount=5;
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));root.RowStyles.Add(new RowStyle(SizeType.Absolute,62));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,110));Controls.Add(root);
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));root.RowStyles.Add(new RowStyle(SizeType.Absolute,62));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,82));root.RowStyles.Add(new RowStyle(SizeType.Absolute,110));Controls.Add(root);
         var heading=Grid(2);heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,180));
         heading.Controls.Add(Caption("BlockPilot",22,ink),0,0);heading.Controls.Add(Caption("LOCAL / "+Updater.CurrentVersion,10,muted),1,0);root.Controls.Add(heading,0,0);
         status.Dock=DockStyle.Fill;status.AutoSize=false;status.Font=new Font("Segoe UI",10);status.BackColor=panel;status.Padding=new Padding(10);root.Controls.Add(status,0,1);
@@ -394,8 +395,8 @@ public class PilotForm : Form {
         Add(inputs,Caption("What should it do?",10,muted));goal.Height=48;Add(inputs,goal);Add(inputs,autoPlan);
         Add(inputs,Caption("Local model",10,muted));Add(inputs,models);Add(inputs,Row(connect,install));
         Add(inputs,Caption("Image size / maximum steps",9,muted));Add(inputs,Row(detail,budget));budget.AccessibleName="Maximum steps";
-        armed.Text="Allow keyboard and mouse control";armed.Height=32;Add(inputs,armed);
-        root.Controls.Add(Row(step,run,stop),0,3);
+        armed.Text="Enable game controls for Run (Preview never sends input)";armed.Height=32;
+        var actions=Grid(1);actions.RowStyles.Add(new RowStyle(SizeType.Absolute,30));actions.RowStyles.Add(new RowStyle(SizeType.Absolute,48));armed.Dock=DockStyle.Fill;actions.Controls.Add(armed,0,0);actions.Controls.Add(Row(step,run,stop),0,1);root.Controls.Add(actions,0,3);
         Add(inputs,Caption("Return to Minecraft during the 5-second countdown.\nF8 or switching windows stops live control.",9,muted));
         var output=Stack();split.Controls.Add(output,1,0);Add(output,Caption("Game observation",14,ink));
         preview.Height=140;preview.BackColor=Color.FromArgb(13,16,15);Add(output,preview);preview.Paint+=(sender,e)=>{if(preview.Image==null){using(var brush=new SolidBrush(muted)){var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};e.Graphics.DrawString("No observation yet\nRun Preview to capture Minecraft",Font,brush,preview.ClientRectangle,format);}}};
@@ -411,7 +412,7 @@ public class PilotForm : Form {
         foreach(var c in retained){c.Margin=new Padding(0,2,8,4);c.AccessibleName=String.IsNullOrEmpty(c.AccessibleName)?c.Text:c.AccessibleName;}
         foreach(var b in retained.OfType<Button>()){b.AutoSize=false;b.Font=new Font("Segoe UI",10);b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=Color.FromArgb(69,78,73);b.Height=40;}
         run.BackColor=Color.FromArgb(58,88,66);stop.BackColor=Color.FromArgb(103,43,43);stop.Text="Stop / F8";
-        connect.Text="Connect";install.Text="Get model";step.Text="Preview only";keyTest.Text="Test hotbar 2";cameraTest.Text="Test camera";refresh.Text="Find game";
+        connect.Text="Connect";install.Text="Get model";step.Text="Preview - NO INPUT";keyTest.Text="Test hotbar 2";cameraTest.Text="Test camera";refresh.Text="Find game";
     }
     TableLayoutPanel Grid(int columns){var p=new TableLayoutPanel{ColumnCount=columns,Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=bg};if(columns==1)p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));return p;}
     TableLayoutPanel Stack(){var p=Grid(1);p.AutoScroll=true;return p;}
@@ -435,7 +436,8 @@ public class PilotForm : Form {
             Report("Minecraft found and selected. Next: click Preview one step, then switch to the game during the countdown.");
         }else Report("Minecraft not found. Open or restore the actual game (not the launcher), then click Find Minecraft.");
     }
-    void Busy(bool value){busy=value;foreach(Control c in new Control[]{autoPlan,connect,install,refresh,models,games,goal,armed,budget,detail,step,run,cameraTest,keyTest,shortcutButton})c.Enabled=!value;updateButton.Enabled=!value&&!checkingUpdates;}
+    void UpdateRunState(){run.Enabled=armed.Checked&&!busy;run.Text=armed.Checked?"Run LIVE ("+budget.Value+" steps)":"Enable controls above to Run";}
+    void Busy(bool value){busy=value;foreach(Control c in new Control[]{autoPlan,connect,install,refresh,models,games,goal,armed,budget,detail,step,run,cameraTest,keyTest,shortcutButton})c.Enabled=!value;updateButton.Enabled=!value&&!checkingUpdates;UpdateRunState();}
     void SavePreferences(){try{preferences.automaticDownloads=autoUpdates.Checked;preferences.goal=goal.Text;preferences.steps=(int)budget.Value;preferences.autoPlan=autoPlan.Checked;preferences.model=Model();preferences.imageDetail=detail.SelectedIndex;preferences.Save();}catch(Exception e){if(!IsDisposed)updateStatus.Text="Settings could not be saved: "+e.Message;}}
     async Task CheckUpdates(){
         if(checkingUpdates||busy||IsDisposed)return;checkingUpdates=true;updateButton.Enabled=false;updateButton.Text="Checking...";
@@ -499,7 +501,7 @@ public class PilotForm : Form {
         if(String.IsNullOrWhiteSpace(goal.Text)){Report("Enter a short goal first.");return;}
         bool live=loop && armed.Checked;string model=Model(), task=goal.Text;int count=loop?(int)budget.Value:1, width=detail.SelectedIndex==0?640:960;
         target=((GameWindow)games.SelectedItem).Handle;
-        var token=Begin(130);executor=new Executor(new GameControls(target));
+        var token=Begin(130);executor=new Executor(new GameControls(target));Report("SESSION: mode="+(live?"LIVE":"PREVIEW (NO INPUT)")+", model="+model+", autoPlan="+autoPlan.Checked+", budget="+count);
         try {
             for(int n=5;n>0;n--){Report((live?"LIVE":"PREVIEW")+" starts in "+n+". Switch to Minecraft; release Alt/Ctrl/Shift. F8 cancels.");await Task.Delay(1000,token);}
             if(Native.GetForegroundWindow()!=target || !Native.IsGame(target))throw new Exception("Selected Minecraft window is not focused. Nothing was sent.");
@@ -523,7 +525,7 @@ public class PilotForm : Form {
                     history.Enqueue(Policy.Describe(d));while(history.Count>3)history.Dequeue();
                     if(Policy.HasInput(d))sent++;
                     Report((Policy.HasInput(d)?"Sent ":"Waited: ")+Policy.Describe(d));
-                }else{outcome=Policy.Describe(d)+". "+d.reason;Report("PREVIEW RESULT: "+outcome+" No controls sent.");}
+                }else{outcome=Policy.Describe(d)+". "+d.reason;Report((!Policy.HasInput(d)&&d.action!="wait"?"INVALID MODEL ACTION - zero movement: ":"PREVIEW RESULT: ")+outcome+" Preview never controls the game. Enable controls and use Run LIVE to execute.");}
                 await Task.Delay(200,token);
             }
             if(String.IsNullOrEmpty(outcome))outcome="Decision budget reached; objective completion has not been verified.";
@@ -540,6 +542,8 @@ public static class Program {
     }
 }
 }
+
+
 
 
 

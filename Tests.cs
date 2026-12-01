@@ -30,6 +30,7 @@ public static class Tests {
         string manifest=Ollama.Json().Serialize(new ReleaseInfo{version=Updater.CurrentVersion,size=2048,sha256=new string('0',64),url=Updater.SourceRoot+"releases/"+Updater.CurrentVersion+"/BlockPilot.exe"});
         using(var form=new PilotForm(new FakeHttp(failure?"invalid JSON":manifest))){
             form.Show();System.Windows.Forms.Application.DoEvents();
+            bool gated=false;foreach(var control in All(form))if(control is System.Windows.Forms.Button && control.Text=="Enable controls above to Run")gated=!control.Enabled;Check(gated,"live button disabled before explicit enable");
             foreach(var c in All(form))if(c is System.Windows.Forms.TabControl)((System.Windows.Forms.TabControl)c).SelectedIndex=1;
             System.Windows.Forms.Button button=null;foreach(var c in All(form))if(c.Text=="Check for updates")button=(System.Windows.Forms.Button)c;
             button.PerformClick();System.Windows.Forms.Application.DoEvents();
@@ -118,10 +119,13 @@ public static class Tests {
         using(var planner=new Ollama(plannerHttp)){Reject(()=>planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult(),"empty planner goal rejected");}
         var saved=Ollama.Json().Deserialize<PilotSettings>(Ollama.Json().Serialize(new PilotSettings{autoPlan=true,model="chosen-model",steps=30}));Check(saved.autoPlan&&saved.model=="chosen-model"&&saved.steps==30,"planning preferences round trip");
         Check(Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Cut tree")&&Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Approach trunk"),"action retains original objective and advisory subgoal");Check(Policy.ActionGoal("Select slot 3","ignored",false)=="Select slot 3","manual objective unchanged");
+        var zero=D();zero.action="look";zero.dx=0;zero.dy=0;Reject(()=>Policy.Gate(zero,true,true,false,1),"zero look cannot pass execution gate");zero=D();zero.duration_ms=0;Reject(()=>Policy.Gate(zero,true,true,false,1),"zero duration cannot pass execution gate");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
+
 
 
 
