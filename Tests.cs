@@ -113,13 +113,15 @@ public static class Tests {
             var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
         }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
         var plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"Approach the tree\\\",\\\"reason\\\":\\\"Tree ahead across clear ground\\\"}\"},\"done_reason\":\"stop\"}");
-        using(var planner=new Ollama(plannerHttp)){Check(planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult()=="Approach the tree","bounded planner goal parsed");Check(plannerHttp.request.Contains("\"num_predict\":144"),"planner output capped");}
+        using(var planner=new Ollama(plannerHttp)){Check(planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult()=="Approach the tree","bounded planner goal parsed");Check(plannerHttp.request.Contains("\"num_predict\":256"),"planner output capped");}
         plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"\\\"}\"},\"done_reason\":\"stop\"}");
         using(var planner=new Ollama(plannerHttp)){Reject(()=>planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult(),"empty planner goal rejected");}
+        var saved=Ollama.Json().Deserialize<PilotSettings>(Ollama.Json().Serialize(new PilotSettings{autoPlan=true,model="chosen-model",steps=30}));Check(saved.autoPlan&&saved.model=="chosen-model"&&saved.steps==30,"planning preferences round trip");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 
