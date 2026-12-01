@@ -14,7 +14,7 @@ namespace BlockPilot {
 public class ReleaseInfo { public string version {get;set;} public string sha256 {get;set;} public string url {get;set;} public long size {get;set;} }
 public class PilotSettings {
     public bool automaticDownloads {get;set;}
-    public string goal {get;set;}
+    public string goal {get;set;} public string model {get;set;}
     public int steps {get;set;}
     public int imageDetail {get;set;}
     public PilotSettings(){automaticDownloads=true;steps=1;}
@@ -23,7 +23,7 @@ public class PilotSettings {
     public void Save(){File.WriteAllText(PathName,Ollama.Json().Serialize(this));}
 }
 public sealed class Updater : IDisposable {
-    public const string CurrentVersion="1.5.2";
+    public const string CurrentVersion="1.6";
     public const string SourceRoot="https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/";
     public const string ManifestUrl=SourceRoot+"updates/latest.json";
     readonly HttpClient http;
@@ -127,3 +127,4 @@ public sealed class Updater : IDisposable {
     public void Dispose(){http.Dispose();}
 }
 }
+

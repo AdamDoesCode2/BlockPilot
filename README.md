@@ -53,3 +53,8 @@ Source: BlockPilot.cs and Updates.cs. Build.cmd uses the Windows .NET Framework 
 
 Increment Updater.CurrentVersion, build and test, then upload the executable under releases/VERSION/BlockPilot.exe. Publish updates/latest.json with `version`, `sha256` (lowercase SHA-256), `size` in bytes, and `url` set to the exact raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/VERSION/BlockPilot.exe URL. Publish the manifest only once the executable is available, or commit them atomically. Keep older release paths intact. Never publish local settings, diagnostics, screenshots, API credentials or user files.
 
+
+## Version 1.6: efficient planning
+Enable Auto-plan from my objective, enter a broad objective, choose a step budget and Preview first. For execution, enable keyboard/mouse control and Run LIVE. The planner chooses one short goal initially and every four decision cycles, while the action model still receives a fresh screenshot for each action. A fresh capture after planning prevents planner latency from aging the action observation. Any stop ends the session; subgoal completion does not automatically bypass the stop. This is bounded experimental planning, not reliable autonomous survival or verified task completion.
+
+Removed duplicate schema text from action prompts. History now keeps three compact action descriptions rather than five explanations. Planner output is capped at 96 tokens. Existing action output cap stays at 192 to avoid truncating required JSON. Selected model is preserved across connection and restart. Auto-plan defaults off. There is no measured speedup claim; planning adds a model request periodically. 69 automated tests passed; real-game planning remains unverified.

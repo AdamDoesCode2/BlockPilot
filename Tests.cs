@@ -96,9 +96,9 @@ public static class Tests {
         try{
             string staged=Path.Combine(temp,"fixture.exe"),target=Path.Combine(temp,"BlockPilot.exe");
             byte[] bytes=new byte[2048];bytes[0]=77;bytes[1]=90;bytes[100]=42;File.WriteAllBytes(staged,bytes);
-            var release=new ReleaseInfo{version="1.6",size=bytes.Length,sha256=Updater.Hash(staged),url=Updater.SourceRoot+"releases/1.6/BlockPilot.exe"};
+            var release=new ReleaseInfo{version="1.7",size=bytes.Length,sha256=Updater.Hash(staged),url=Updater.SourceRoot+"releases/1.7/BlockPilot.exe"};
             Updater.Validate(release);Updater.Verify(staged,release);Check(true,"valid checksum verified");
-            release.url="https://evil.example/BlockPilot.exe";Reject(()=>Updater.Validate(release),"untrusted update origin rejected");release.url=Updater.SourceRoot+"releases/1.6/BlockPilot.exe";
+            release.url="https://evil.example/BlockPilot.exe";Reject(()=>Updater.Validate(release),"untrusted update origin rejected");release.url=Updater.SourceRoot+"releases/1.7/BlockPilot.exe";
             release.sha256=new string('0',64);Reject(()=>Updater.Verify(staged,release),"checksum mismatch rejected");release.sha256=Updater.Hash(staged);
             using(var update=new Updater(new UpdateHttp(bytes))){string downloaded=update.Download(release,temp,CancellationToken.None).GetAwaiter().GetResult();Check(Updater.Hash(downloaded)==release.sha256,"download staged and verified");}
             File.WriteAllText(target,"OLD APP");File.WriteAllText(Path.Combine(temp,"BlockPilot-settings.json"),"SETTINGS");File.WriteAllText(Path.Combine(temp,"BlockPilot-diagnostics.txt"),"LOGS");
@@ -109,11 +109,17 @@ public static class Tests {
             try{Check(Updater.CreateShortcut(target,temp,link)==target&&File.Exists(link),"Windows desktop-shortcut writer creates correct target");}
             catch(System.Reflection.TargetInvocationException e){if(!(e.InnerException is System.Runtime.InteropServices.COMException))throw;Console.WriteLine("SKIP: Windows shortcut COM save unavailable in this execution environment ("+e.InnerException.HResult.ToString("X")+"). Verify desktop shortcut outside the sandbox.");}
             release.sha256=new string('0',64);Reject(()=>Updater.ReplaceInstalled(temp,staged,release),"bad update rejected before replacement");Check(Updater.Hash(target)!=release.sha256,"installed app survives rejected update");release.sha256=Updater.Hash(staged);
-            using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.6","manifest parsed through HTTP");}
+            using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.7","manifest parsed through HTTP");}
             var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
         }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
+        var plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"Approach the tree\\\"}\"},\"done_reason\":\"stop\"}");
+        using(var planner=new Ollama(plannerHttp)){Check(planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult()=="Approach the tree","bounded planner goal parsed");Check(plannerHttp.request.Contains("\"num_predict\":96"),"planner output capped");}
+        plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"\\\"}\"},\"done_reason\":\"stop\"}");
+        using(var planner=new Ollama(plannerHttp)){Reject(()=>planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult(),"empty planner goal rejected");}
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
+
 
