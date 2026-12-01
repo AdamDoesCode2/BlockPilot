@@ -117,10 +117,12 @@ public static class Tests {
         plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"\\\"}\"},\"done_reason\":\"stop\"}");
         using(var planner=new Ollama(plannerHttp)){Reject(()=>planner.Plan("test","Gather wood","image","",CancellationToken.None).GetAwaiter().GetResult(),"empty planner goal rejected");}
         var saved=Ollama.Json().Deserialize<PilotSettings>(Ollama.Json().Serialize(new PilotSettings{autoPlan=true,model="chosen-model",steps=30}));Check(saved.autoPlan&&saved.model=="chosen-model"&&saved.steps==30,"planning preferences round trip");
+        Check(Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Cut tree")&&Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Approach trunk"),"action retains original objective and advisory subgoal");Check(Policy.ActionGoal("Select slot 3","ignored",false)=="Select slot 3","manual objective unchanged");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 

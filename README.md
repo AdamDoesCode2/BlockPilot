@@ -61,3 +61,6 @@ Removed duplicate schema text from action prompts. History now keeps three compa
 
 ## Version 1.6.1
 Planner replies now require a brief visible-evidence explanation, shown in the decision panel and activity log, including STOP. Clarified that approaching is not merely centering and selecting a hotbar slot does not use its item. Fixed observation timing after planning to include capture time and display the refreshed capture. The observed 1.6 failures were planner STOP responses, not failed input injection. The original reasons cannot be recovered. No claim of verified real-world planning success.
+
+## Extremely important: zero-input regressions (1.6.4)
+The observed planner/action disagreement repeatedly ended runs without input. Action requests now retain the original objective alongside the advisory subgoal. Regression coverage checks the objective is preserved and manual goals stay unchanged. Zero-input live completion is explicitly labeled IMPORTANT - NO INPUT SENT, and intermediate no-op decisions include their reason. Model correctness is not guaranteed; never bypass stop, stale-observation or input guards to force activity. Real-game objective completion remains unverified.

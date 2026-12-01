@@ -25,6 +25,7 @@ public class Decision {
     public string reason { get; set; }
 }
 public static class Policy {
+    public static string ActionGoal(string objective,string subgoal,bool planning){return planning?"Original objective: "+objective+"\nSuggested next subgoal: "+subgoal+"\nThe subgoal is advisory. If already satisfied, choose the next safe action toward the ORIGINAL objective. Stop for danger, menus, uncertainty, or completion of the original objective, not merely subgoal completion.":objective;}
     public const int MaxAgeMs = 8000;
     public static bool MouseStaysInside(Rectangle bounds,Point point,int dx,int dy){return bounds.Contains(point)&&bounds.Contains(point.X+dx*4,point.Y+dy*4);}
     public static bool HasInput(Decision d) {
@@ -511,13 +512,13 @@ public class PilotForm : Form {
                 if(planning && (replan || i%4==0)){replan=false;Report("Planning the next short goal...");subgoal=await api.Plan(model,task,image,String.Join("; ",history.ToArray()),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,width)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
                 decision.Text="Image captured. Waiting for the model...";
                 Report("Reading game view "+(i+1)+" / "+count+" ("+(live?"live":"preview")+")...");
-                var d=await api.Decide(model,subgoal,image,String.Join("; ",history.ToArray()),token);
+                var d=await api.Decide(model,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token);
                 token.ThrowIfCancellationRequested();long age=(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency;
                 decision.Text=Policy.Describe(d)+" | "+d.reason;
                 metrics.Text="Decision "+(i+1)+" / "+count+"   �   "+(age/1000.0).ToString("F1")+"s   �   Confidence "+d.confidence.ToString("P0")+"   �   "+(live?"LIVE":"PREVIEW - no input");
                 if(d.action=="stop"){outcome="Model chose STOP: "+d.reason;Report(outcome);break;}
                 if(live){
-                    if(!Policy.HasInput(d) && d.action!="wait"){idleDecisions++;if(planning && idleDecisions<3){history.Enqueue("Previous subgoal: "+subgoal+". Action model reports: "+d.reason+". Reassess the original objective and choose its next step.");while(history.Count>3)history.Dequeue();replan=true;Report("No movement proposed. Replanning from the original objective ("+idleDecisions+"/3).");continue;}outcome="Paused after no-progress responses: "+d.reason;Report(outcome);break;}if(Policy.HasInput(d))idleDecisions=0;
+                    if(!Policy.HasInput(d) && d.action!="wait"){idleDecisions++;if(planning && idleDecisions<3){history.Enqueue("Previous subgoal: "+subgoal+". Action model reports: "+d.reason+". Reassess the original objective and choose its next step.");while(history.Count>3)history.Dequeue();replan=true;Report("NO INPUT: "+Policy.Describe(d)+" | "+d.reason+". Replanning ("+idleDecisions+"/3).");continue;}outcome="Paused after no-progress responses: "+d.reason;Report(outcome);break;}if(Policy.HasInput(d))idleDecisions=0;
                     await Task.Run(()=>executor.Execute(d,true,(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency,token),token);
                     history.Enqueue(Policy.Describe(d));while(history.Count>3)history.Dequeue();
                     if(Policy.HasInput(d))sent++;
@@ -526,7 +527,7 @@ public class PilotForm : Form {
                 await Task.Delay(200,token);
             }
             if(String.IsNullOrEmpty(outcome))outcome="Decision budget reached; objective completion has not been verified.";
-            Report(live?"LIVE FINISHED: "+sent+" input action(s) sent. Game effect is not verified. "+outcome:"PREVIEW COMPLETE - no controls were sent. "+outcome);
+            Report(live?(sent==0?"IMPORTANT - NO INPUT SENT: "+outcome:"LIVE FINISHED: "+sent+" input action(s) sent. Game effect is not verified. "+outcome):"PREVIEW COMPLETE - no controls were sent. "+outcome);
         }catch(Exception e){Report(Error(e));}finally{Finish();}
     }
 }
@@ -539,6 +540,7 @@ public static class Program {
     }
 }
 }
+
 
 
 
