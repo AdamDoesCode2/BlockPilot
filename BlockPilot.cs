@@ -341,7 +341,7 @@ public class PilotForm : Form {
         goal=new TextBox{Left=26,Top=292,Width=1034,Height=58,Multiline=true,Text="Look toward the nearest tree. Stop when it is centered.",MaxLength=1500};Controls.Add(goal);
         LabelAt("Use windowed/borderless Minecraft with default WASD controls. Keep the game visible.",26,357,1034,24,10,muted);
         armed=new CheckBox{Left=26,Top=399,Width=390,Height=30,Text="Enable live keyboard + mouse control",ForeColor=ink};Controls.Add(armed);
-        LabelAt("Step limit",433,404,80,25,10,muted);budget=new NumericUpDown{Left=516,Top=400,Width=70,Minimum=1,Maximum=30,Value=1};Controls.Add(budget);
+        LabelAt("Step limit",433,404,80,25,10,muted);budget=new NumericUpDown{Left=516,Top=400,Width=70,Minimum=1,Maximum=10000,Value=500};Controls.Add(budget);
         step=ButtonAt("Preview only (no controls)",26,445,220,async ()=>await Start(false));
         run=ButtonAt("Run LIVE (1 step)",260,445,245,async ()=>await Start(true));
         budget.ValueChanged+=(s,e)=>UpdateRunState();armed.CheckedChanged+=(s,e)=>UpdateRunState();
@@ -351,7 +351,7 @@ public class PilotForm : Form {
         LabelAt("Switch to Minecraft within 5 seconds. Preview sends NO controls. F8 stops; Alt-Tab stops LIVE runs.",26,491,1034,24,10,muted);
         preview=new PictureBox{Left=26,Top=535,Width=350,Height=197,BackColor=panel,SizeMode=PictureBoxSizeMode.Zoom,Anchor=AnchorStyles.Left|AnchorStyles.Top};Controls.Add(preview);
         decision=LabelAt("Preview appears here after a capture.",394,534,666,42,11,ink);
-        metrics=LabelAt("Preview never sends controls. Live sessions stop after 2 minutes or the step limit.",394,580,666,34,9,muted);
+        metrics=LabelAt("Preview never sends controls. Live sessions allow up to 1 hour or the chosen decision budget.",394,580,666,34,9,muted);
         log=new TextBox{Left=394,Top=620,Width=666,Height=112,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=panel,ForeColor=muted,BorderStyle=BorderStyle.None};Controls.Add(log);
         foreach(Control c in Controls) if(c is TextBox || c is ComboBox || c is NumericUpDown){c.BackColor=panel;c.ForeColor=ink;}
         autoPlan=new CheckBox{Text="Auto-plan from my objective",Height=28,ForeColor=ink,Checked=preferences.autoPlan};
@@ -359,14 +359,14 @@ public class PilotForm : Form {
         goal.TextChanged+=(s,e)=>history.Clear();games.SelectedIndexChanged+=(s,e)=>history.Clear();models.SelectedIndexChanged+=(s,e)=>history.Clear();
         if(!String.IsNullOrWhiteSpace(preferences.model)){if(!models.Items.Contains(preferences.model))models.Items.Add(preferences.model);models.SelectedItem=preferences.model;}
         if(!String.IsNullOrWhiteSpace(preferences.goal))goal.Text=preferences.goal;
-        budget.Value=Math.Max(1,Math.Min(30,preferences.steps));detail.SelectedIndex=preferences.imageDetail==1?1:0;
+        preferences.UpgradeBudgets();budget.Value=Math.Max(1,Math.Min(10000,preferences.steps));detail.SelectedIndex=preferences.imageDetail==1?1:0;
         autoUpdates.CheckedChanged+=(s,e)=>SavePreferences();autoPlan.CheckedChanged+=(s,e)=>SavePreferences();models.SelectedIndexChanged+=(s,e)=>{if(!busy)SavePreferences();};budget.ValueChanged+=(s,e)=>SavePreferences();detail.SelectedIndexChanged+=(s,e)=>SavePreferences();goal.Leave+=(s,e)=>SavePreferences();
         FormClosing+=(s,e)=>{SavePreferences();lifetime.Cancel();if(updateTimer!=null)updateTimer.Dispose();Stop("Closing.");if(guard!=null)guard.Dispose();api.Dispose();updater.Dispose();if(preview.Image!=null)preview.Image.Dispose();};
         guard=new System.Threading.Timer(_=> {
             var active=work;if(active==null)return;
             bool emergency=Native.Emergency;
             if(emergency || (monitoring && (Native.GetForegroundWindow()!=target || Native.ModifierHeld || Stopwatch.GetTimestamp()>sessionEnd))) {
-                string reason=emergency?"F8 emergency stop pressed.":Native.GetForegroundWindow()!=target?"Minecraft lost focus (for example, Alt-Tab).":Native.ModifierHeld?"A modifier key was held (Alt/Ctrl/Shift/Windows).":"Two-minute live session limit reached.";
+                string reason=emergency?"F8 emergency stop pressed.":Native.GetForegroundWindow()!=target?"Minecraft lost focus (for example, Alt-Tab).":Native.ModifierHeld?"A modifier key was held (Alt/Ctrl/Shift/Windows).":"One-hour live session limit reached.";
                 Interlocked.CompareExchange(ref cancellationReason,reason,null);
                 try{active.Cancel();}catch(ObjectDisposedException){}
                 var controller=executor;if(controller!=null)controller.Release();
@@ -504,17 +504,17 @@ public class PilotForm : Form {
         if(String.IsNullOrWhiteSpace(goal.Text)){Report("Enter a short goal first.");return;}
         bool live=loop && armed.Checked;string model=Model(), task=goal.Text;int count=loop?(int)budget.Value:1, width=detail.SelectedIndex==0?640:960;
         target=((GameWindow)games.SelectedItem).Handle;
-        var token=Begin(130);executor=new Executor(new GameControls(target));Report("SESSION: mode="+(live?"LIVE":"PREVIEW (NO INPUT)")+", model="+model+", autoPlan="+autoPlan.Checked+", budget="+count);
+        var token=Begin(live?3610:130);executor=new Executor(new GameControls(target));Report("SESSION: mode="+(live?"LIVE":"PREVIEW (NO INPUT)")+", model="+model+", autoPlan="+autoPlan.Checked+", budget="+count);
         try {
             for(int n=5;n>0;n--){Report((live?"LIVE":"PREVIEW")+" starts in "+n+". Switch to Minecraft; release Alt/Ctrl/Shift. F8 cancels.");await Task.Delay(1000,token);}
             if(Native.GetForegroundWindow()!=target || !Native.IsGame(target))throw new Exception("Selected Minecraft window is not focused. Nothing was sent.");
-            sessionEnd=Stopwatch.GetTimestamp()+120L*Stopwatch.Frequency;monitoring=live;
+            sessionEnd=Stopwatch.GetTimestamp()+3600L*Stopwatch.Frequency;monitoring=live;
             if(live)Report(Native.InputDiagnostics(target));
             int sent=0,idleDecisions=0;string outcome="",subgoal=task;bool planning=autoPlan.Checked,replan=true;history.Clear();
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();long observed=Stopwatch.GetTimestamp();string image;
                 using(var bmp=Native.Capture(target,width)){image=Native.Image64(bmp);var old=preview.Image;preview.Image=(Bitmap)bmp.Clone();if(old!=null)old.Dispose();}
-                if(planning && (replan || i%4==0)){replan=false;Report("Planning the next short goal...");subgoal=await api.Plan(model,task,image,String.Join("; ",history.ToArray()),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,width)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
+                if(planning && (replan || i%12==0)){replan=false;Report("Planning the next short goal...");subgoal=await api.Plan(model,task,image,String.Join("; ",history.ToArray()),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,width)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
                 decision.Text="Image captured. Waiting for the model...";
                 Report("Reading game view "+(i+1)+" / "+count+" ("+(live?"live":"preview")+")...");
                 var d=await api.Decide(model,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token);
@@ -531,7 +531,7 @@ public class PilotForm : Form {
                 }else{outcome=Policy.Describe(d)+". "+d.reason;Report((!Policy.HasInput(d)&&d.action!="wait"?"INVALID MODEL ACTION - zero movement: ":"PREVIEW RESULT: ")+outcome+" Preview never controls the game. Enable controls and use Run LIVE to execute.");}
                 await Task.Delay(200,token);
             }
-            if(String.IsNullOrEmpty(outcome))outcome="Decision budget reached; objective completion has not been verified.";
+            if(String.IsNullOrEmpty(outcome))outcome="Session decision budget reached normally. Increase maximum steps for a longer run; objective completion is unverified.";
             Report(live?(sent==0?"IMPORTANT - NO INPUT SENT: "+outcome:"LIVE FINISHED: "+sent+" input action(s) sent. Game effect is not verified. "+outcome):"PREVIEW COMPLETE - no controls were sent. "+outcome);
         }catch(Exception e){Report(Error(e));}finally{Finish();}
     }
@@ -545,6 +545,7 @@ public static class Program {
     }
 }
 }
+
 
 
 

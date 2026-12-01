@@ -123,10 +123,12 @@ public static class Tests {
         var heldAction=D();heldAction.duration_ms=1000;Policy.Validate(heldAction);Check(true,"one second movement allowed");heldAction.action="attack";heldAction.duration_ms=2000;Policy.Validate(heldAction);Check(true,"two second attack allowed");heldAction.duration_ms=2001;Reject(()=>Policy.Validate(heldAction),"attack duration bounded");heldAction.action="use";heldAction.duration_ms=301;Reject(()=>Policy.Validate(heldAction),"item use keeps short limit");
         io=new FakeControls();ex=new Executor(io);heldAction.action="attack";heldAction.duration_ms=2000;using(var cancelHold=new CancellationTokenSource()){cancelHold.CancelAfter(100);Reject(()=>ex.Execute(heldAction,true,1,cancelHold.Token),"long attack responds to cancellation");Check(io.events[io.events.Count-1]=="mouse:4","long attack releases on cancellation");}
         io=new FakeControls();ex=new Executor(io);heldAction.action="move";heldAction.duration_ms=1000;var holdClock=System.Diagnostics.Stopwatch.StartNew();ex.Execute(heldAction,true,1,CancellationToken.None);Check(holdClock.ElapsedMilliseconds>=1000&&io.events[io.events.Count-1]=="key:17:False","one second movement lasts and releases");
+        var legacyBudget=new PilotSettings{steps=30};legacyBudget.UpgradeBudgets();Check(legacyBudget.steps==500,"old budget migrates to 500");legacyBudget.steps=2000;legacyBudget.UpgradeBudgets();Check(legacyBudget.steps==2000,"custom budget survives subsequent startups");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 

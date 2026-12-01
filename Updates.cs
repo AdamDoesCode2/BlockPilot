@@ -16,14 +16,15 @@ public class PilotSettings {
     public bool automaticDownloads {get;set;}
     public string goal {get;set;} public string model {get;set;}
     public int steps {get;set;} public bool autoPlan {get;set;}
-    public int imageDetail {get;set;}
-    public PilotSettings(){automaticDownloads=true;steps=1;}
+    public int imageDetail {get;set;} public bool extendedBudgets {get;set;}
+    public PilotSettings(){automaticDownloads=true;steps=500;}
     public static string PathName {get{return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BlockPilot-settings.json");}}
     public static PilotSettings Load(){try{return Ollama.Json().Deserialize<PilotSettings>(File.ReadAllText(PathName))??new PilotSettings();}catch{return new PilotSettings();}}
+    public void UpgradeBudgets(){if(!extendedBudgets){steps=500;extendedBudgets=true;}}
     public void Save(){File.WriteAllText(PathName,Ollama.Json().Serialize(this));}
 }
 public sealed class Updater : IDisposable {
-    public const string CurrentVersion="1.6.6";
+    public const string CurrentVersion="1.6.7";
     public const string SourceRoot="https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/";
     public const string ManifestUrl=SourceRoot+"updates/latest.json";
     readonly HttpClient http;
@@ -127,6 +128,7 @@ public sealed class Updater : IDisposable {
     public void Dispose(){http.Dispose();}
 }
 }
+
 
 
 
