@@ -23,7 +23,7 @@ public class PilotSettings {
     public void Save(){File.WriteAllText(PathName,Ollama.Json().Serialize(this));}
 }
 public sealed class Updater : IDisposable {
-    public const string CurrentVersion="1.5.1";
+    public const string CurrentVersion="1.5.2";
     public const string SourceRoot="https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/";
     public const string ManifestUrl=SourceRoot+"updates/latest.json";
     readonly HttpClient http;
@@ -114,6 +114,7 @@ public sealed class Updater : IDisposable {
         string link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"BlockPilot.lnk");
         CreateShortcut(target,root,link);return target;
     }
+    public static bool IsInstalled {get{return String.Equals(Path.GetFullPath(Application.ExecutablePath),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BlockPilot","BlockPilot.exe"),StringComparison.OrdinalIgnoreCase);}}
     public static string CreateShortcut(string target,string root,string link){
         Type type=Type.GetTypeFromProgID("WScript.Shell");object shell=null,shortcut=null;
         try{

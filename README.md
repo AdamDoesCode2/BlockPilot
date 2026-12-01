@@ -1,4 +1,10 @@
-# BlockPilot 1.5.1
+# BlockPilot 1.5.2
+## Changes in 1.5.2
+Compact dark workspace informed by [no-slop-design](https://github.com/agshinrajabov/no-slop-design). Layout containers separate Session from App setup & updates, with a persistent action row. Update checks show progress, log errors, time out after 20 seconds for the feed and 90 seconds for a download, and restore the retry button. Installed copies offer Repair desktop shortcut rather than another installation prompt. Errors show the underlying failure.
+
+66 automated checks passed, including UI update-success/failure paths and containment at three window widths. Native render review used 900, 1080 and 1280 pixel widths. The live network probe in the restricted build session received a socket-access error, which the new UI displayed and logged. This does not establish a network fault in the normal desktop app. Shortcut COM integration remains skipped in the build session. Minecraft input compatibility remains unverified.
+
+If the old updater appears silent, close BlockPilot, download the executable above, open it, and use App setup & updates > Install + desktop shortcut. Close the downloaded copy and use the existing desktop shortcut. Existing settings are retained. Future updates are in App setup & updates.
 
 1.5.1 fixes title/subtitle labels covering the install button and update status. It removes the completion chime, which also played when no input was sent, and logs privilege diagnostics for live runs. The Minecraft camera issue remains unverified; this release does not claim to fix game input compatibility. Existing installations can use **Check for updates**, then **Install 1.5.1 & restart**.
 
@@ -6,9 +12,9 @@ Portable Windows controller for Minecraft with local Ollama. No game mods, game-
 
 ## Install once and create a desktop shortcut
 
-1. Download and extract the latest BlockPilot.zip. Close older copies.
-2. Open BlockPilot.exe and confirm the title says BlockPilot 1.5.1.
-3. Click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
+1. Close older copies. Download [BlockPilot.exe 1.5.2](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.5.2/BlockPilot.exe). No extraction is needed for the executable.
+2. Open BlockPilot.exe and confirm the title says BlockPilot 1.5.2.
+3. Open **App setup & updates**, then click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
 4. Close the portable window and launch the desktop shortcut from now on.
 
 If Windows does not allow the shortcut button to create the link: open `%LOCALAPPDATA%\BlockPilot` in File Explorer, right-click BlockPilot.exe, select **Show more options > Send to > Desktop (create shortcut)**. The app must first have been copied to that permanent folder. Alternatively, keep the extracted app in a permanent folder and create the shortcut there. Do not move that folder afterward.
@@ -46,3 +52,4 @@ Source: BlockPilot.cs and Updates.cs. Build.cmd uses the Windows .NET Framework 
 ## Publishing the next version
 
 Increment Updater.CurrentVersion, build and test, then upload the executable under releases/VERSION/BlockPilot.exe. Publish updates/latest.json with `version`, `sha256` (lowercase SHA-256), `size` in bytes, and `url` set to the exact raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/VERSION/BlockPilot.exe URL. Publish the manifest only once the executable is available, or commit them atomically. Keep older release paths intact. Never publish local settings, diagnostics, screenshots, API credentials or user files.
+

@@ -25,19 +25,26 @@ public class UpdateHttp : HttpMessageHandler {
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r,CancellationToken t){return Task.FromResult(new HttpResponseMessage(status){Content=new ByteArrayContent(bytes)});}
 }
 public static class Tests {
+    static IEnumerable<System.Windows.Forms.Control> All(System.Windows.Forms.Control parent){foreach(System.Windows.Forms.Control c in parent.Controls){yield return c;foreach(var child in All(c))yield return child;}}
+    static void CheckUpdateUi(bool failure){
+        string manifest=Ollama.Json().Serialize(new ReleaseInfo{version=Updater.CurrentVersion,size=2048,sha256=new string('0',64),url=Updater.SourceRoot+"releases/"+Updater.CurrentVersion+"/BlockPilot.exe"});
+        using(var form=new PilotForm(new FakeHttp(failure?"invalid JSON":manifest))){
+            form.Show();System.Windows.Forms.Application.DoEvents();
+            foreach(var c in All(form))if(c is System.Windows.Forms.TabControl)((System.Windows.Forms.TabControl)c).SelectedIndex=1;
+            System.Windows.Forms.Button button=null;foreach(var c in All(form))if(c.Text=="Check for updates")button=(System.Windows.Forms.Button)c;
+            button.PerformClick();System.Windows.Forms.Application.DoEvents();
+            bool found=false;foreach(var c in All(form))if(c is System.Windows.Forms.TextBox&&c.Text.Contains(failure?"UPDATE: Update failed:":"UPDATE: Up to date:"))found=true;
+            Check(found&&button.Enabled&&button.Text=="Check for updates",failure?"update failure logged and retry button restored":"up-to-date result logged and button restored");
+            foreach(int width in new[]{900,1080,1280}){form.Width=width;System.Windows.Forms.Application.DoEvents();Check(button.Parent.ClientRectangle.Contains(button.Bounds),"update button inside parent at width "+width);}
+            form.Close();
+        }
+        SynchronizationContext.SetSynchronizationContext(null);
+    }
     static int passed;
     static Decision D(){return new Decision{action="move",direction="forward",duration_ms=30,dx=0,dy=0,slot=1,confidence=.9,reason="Clear floor ahead"};}
     static void Check(bool value,string name){if(!value)throw new Exception("FAIL: "+name);passed++;Console.WriteLine("PASS: "+name);}
     static void Reject(Action action,string name){try{action();}catch{passed++;Console.WriteLine("PASS: "+name);return;}throw new Exception("FAIL: "+name);}
     [STAThread] public static void Main(){
-        using(var form=new PilotForm()){
-            System.Windows.Forms.Control install=null,update=null;
-            foreach(System.Windows.Forms.Control c in form.Controls){if(c.Text=="Install + desktop shortcut")install=c;if(c.Text.StartsWith("Updates: automatic downloads"))update=c;}
-            bool installClear=install!=null,updateClear=update!=null;
-            foreach(System.Windows.Forms.Control c in form.Controls){if(c is System.Windows.Forms.Label){if(install!=null&&c.Bounds.IntersectsWith(install.Bounds))installClear=false;if(update!=null&&c!=update&&c.Bounds.IntersectsWith(update.Bounds))updateClear=false;}}
-            Check(installClear,"install button is not covered by header labels");
-            Check(updateClear,"update status is not covered by header labels");
-        }
         // These console tests await HTTP synchronously, without a WinForms message loop.
         SynchronizationContext.SetSynchronizationContext(null);
         var bounds=new System.Drawing.Rectangle(100,100,800,600);
@@ -105,6 +112,8 @@ public static class Tests {
             using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.6","manifest parsed through HTTP");}
             var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
         }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
+        CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+

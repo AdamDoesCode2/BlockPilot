@@ -300,11 +300,12 @@ public class PilotForm : Form {
     readonly Color bg=Color.FromArgb(20,23,27), panel=Color.FromArgb(31,36,42), ink=Color.FromArgb(230,235,239), muted=Color.FromArgb(159,172,184), mint=Color.FromArgb(115,222,177);
     ComboBox models, games, detail; TextBox goal, log; PictureBox preview; Label status, decision, metrics; CheckBox armed;
     Button connect, install, refresh, step, run, stop, cameraTest, keyTest, updateButton, shortcutButton; NumericUpDown budget;
-    CheckBox autoUpdates; Label updateStatus; readonly Updater updater=new Updater(); readonly PilotSettings preferences=PilotSettings.Load();
+    CheckBox autoUpdates; Label updateStatus; readonly Updater updater; readonly PilotSettings preferences=PilotSettings.Load();
     readonly CancellationTokenSource lifetime=new CancellationTokenSource(); System.Windows.Forms.Timer updateTimer; bool checkingUpdates; ReleaseInfo pendingRelease;
     readonly Ollama api=new Ollama(); readonly Queue<string> history=new Queue<string>();
     CancellationTokenSource work; Executor executor; bool busy; volatile bool monitoring; IntPtr target; long sessionEnd; System.Threading.Timer guard; string cancellationReason;
-    public PilotForm() {
+    public PilotForm(HttpMessageHandler updateHandler=null) {
+        updater=new Updater(updateHandler);
         Text="BlockPilot "+Updater.CurrentVersion+" | Local Minecraft controller"; ClientSize=new Size(1100,760);MinimumSize=new Size(850,620);BackColor=bg;ForeColor=ink;Font=new Font("Segoe UI",10);StartPosition=FormStartPosition.CenterScreen;
         AutoScroll=true;AutoScrollMinSize=new Size(1100,760);
         Rectangle available=Screen.PrimaryScreen.WorkingArea;Size=new Size(Math.Min(1116,available.Width),Math.Min(799,available.Height));
@@ -339,6 +340,7 @@ public class PilotForm : Form {
         metrics=LabelAt("Preview never sends controls. Live sessions stop after 2 minutes or the step limit.",394,580,666,34,9,muted);
         log=new TextBox{Left=394,Top=620,Width=666,Height=112,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=panel,ForeColor=muted,BorderStyle=BorderStyle.None};Controls.Add(log);
         foreach(Control c in Controls) if(c is TextBox || c is ComboBox || c is NumericUpDown){c.BackColor=panel;c.ForeColor=ink;}
+        BuildWorkspace();
         goal.TextChanged+=(s,e)=>history.Clear();games.SelectedIndexChanged+=(s,e)=>history.Clear();models.SelectedIndexChanged+=(s,e)=>history.Clear();
         if(!String.IsNullOrWhiteSpace(preferences.goal))goal.Text=preferences.goal;
         budget.Value=Math.Max(1,Math.Min(30,preferences.steps));detail.SelectedIndex=preferences.imageDetail==1?1:0;
@@ -359,8 +361,55 @@ public class PilotForm : Form {
         updateTimer=new System.Windows.Forms.Timer{Interval=4*60*60*1000};updateTimer.Tick+=async(s,e)=>{if(autoUpdates.Checked&&!busy)await CheckUpdates();};updateTimer.Start();
         Shown+=async(s,e)=>{try{await Task.Delay(3000,lifetime.Token);if(autoUpdates.Checked&&!busy)await CheckUpdates();}catch(OperationCanceledException){}};
     }
+    // Native layout containers own positioning; labels cannot cover actionable controls.
+    void BuildWorkspace(){
+        var retained=new Control[]{models,games,detail,goal,log,preview,status,decision,metrics,armed,connect,install,refresh,step,run,stop,cameraTest,keyTest,updateButton,shortcutButton,budget,autoUpdates,updateStatus};
+        foreach(var c in retained)Controls.Remove(c);
+        foreach(Control c in Controls.Cast<Control>().ToArray())c.Dispose();
+        Controls.Clear();AutoScroll=false;AutoScrollMinSize=Size.Empty;MinimumSize=new Size(900,700);
+        ClientSize=new Size(1080,800);
+        var root=Grid(1);root.Dock=DockStyle.Fill;root.Padding=new Padding(24);root.RowCount=5;
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute,54));root.RowStyles.Add(new RowStyle(SizeType.Absolute,62));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,110));Controls.Add(root);
+        var heading=Grid(2);heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,180));
+        heading.Controls.Add(Caption("BlockPilot",22,ink),0,0);heading.Controls.Add(Caption("LOCAL / "+Updater.CurrentVersion,10,muted),1,0);root.Controls.Add(heading,0,0);
+        status.Dock=DockStyle.Fill;status.AutoSize=false;status.Font=new Font("Segoe UI",10);status.BackColor=panel;status.Padding=new Padding(10);root.Controls.Add(status,0,1);
+        var tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(18,8),Font=new Font("Segoe UI",10),Margin=new Padding(0,12,0,12)};
+        var session=new TabPage("Session"){BackColor=bg,Padding=new Padding(12)};
+        var settings=new TabPage("App setup & updates"){BackColor=bg,Padding=new Padding(20)};tabs.TabPages.Add(session);tabs.TabPages.Add(settings);root.Controls.Add(tabs,0,2);
+        var split=Grid(2);split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,48));split.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,52));session.Controls.Add(split);
+        var inputs=Stack();inputs.Padding=new Padding(0,0,20,0);split.Controls.Add(inputs,0,0);
+        Add(inputs,Caption("Minecraft",14,ink));Add(inputs,Row(games,refresh));
+        Add(inputs,Caption("What should it do?",10,muted));goal.Height=48;Add(inputs,goal);
+        Add(inputs,Caption("Local model",10,muted));Add(inputs,models);Add(inputs,Row(connect,install));
+        Add(inputs,Caption("Image size / maximum steps",9,muted));Add(inputs,Row(detail,budget));budget.AccessibleName="Maximum steps";
+        armed.Text="Allow keyboard and mouse control";armed.Height=32;Add(inputs,armed);
+        root.Controls.Add(Row(step,run,stop),0,3);
+        Add(inputs,Caption("Return to Minecraft during the 5-second countdown.\nF8 or switching windows stops live control.",9,muted));
+        var output=Stack();split.Controls.Add(output,1,0);Add(output,Caption("Game observation",14,ink));
+        preview.Height=140;preview.BackColor=Color.FromArgb(13,16,15);Add(output,preview);preview.Paint+=(sender,e)=>{if(preview.Image==null){using(var brush=new SolidBrush(muted)){var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center};e.Graphics.DrawString("No observation yet\nRun Preview to capture Minecraft",Font,brush,preview.ClientRectangle,format);}}};
+        decision.Height=40;Add(output,decision);metrics.Height=36;Add(output,metrics);
+        Add(output,Caption("Input checks / no model needed",10,muted));Add(output,Row(keyTest,cameraTest));
+        var maintenance=Stack();settings.Controls.Add(maintenance);Add(maintenance,Caption("Updates",18,ink));
+        Add(maintenance,Caption("Installed version "+Updater.CurrentVersion+". Downloads are verified before installation.",10,muted));
+        autoUpdates.Height=34;Add(maintenance,autoUpdates);updateButton.Height=42;Add(maintenance,updateButton);
+        updateStatus.Height=80;updateStatus.Padding=new Padding(12);updateStatus.BackColor=panel;updateStatus.Font=new Font("Segoe UI",11);Add(maintenance,updateStatus);
+        Add(maintenance,Caption("Desktop shortcut",18,ink));shortcutButton.Text=Updater.IsInstalled?"Repair desktop shortcut":"Install + desktop shortcut";Add(maintenance,shortcutButton);
+        Add(maintenance,Caption(Updater.IsInstalled?"Running from the installed folder. Use Repair only if your shortcut is missing.":"Install once, then launch from your desktop. Your settings stay with the app.",10,muted));
+        var activity=Grid(1);activity.RowStyles.Add(new RowStyle(SizeType.Absolute,26));activity.RowStyles.Add(new RowStyle(SizeType.Percent,100));activity.Controls.Add(Caption("Activity",10,muted),0,0);log.Dock=DockStyle.Fill;log.Font=new Font("Consolas",9);activity.Controls.Add(log,0,1);root.Controls.Add(activity,0,4);
+        foreach(var c in retained){c.Margin=new Padding(0,2,8,4);c.AccessibleName=String.IsNullOrEmpty(c.AccessibleName)?c.Text:c.AccessibleName;}
+        foreach(var b in retained.OfType<Button>()){b.AutoSize=false;b.Font=new Font("Segoe UI",10);b.FlatAppearance.BorderSize=1;b.FlatAppearance.BorderColor=Color.FromArgb(69,78,73);b.Height=40;}
+        run.BackColor=Color.FromArgb(58,88,66);stop.BackColor=Color.FromArgb(103,43,43);stop.Text="Stop / F8";
+        connect.Text="Connect";install.Text="Get model";step.Text="Preview only";keyTest.Text="Test hotbar 2";cameraTest.Text="Test camera";refresh.Text="Find game";
+    }
+    TableLayoutPanel Grid(int columns){var p=new TableLayoutPanel{ColumnCount=columns,Dock=DockStyle.Fill,Margin=Padding.Empty,BackColor=bg};if(columns==1)p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));return p;}
+    TableLayoutPanel Stack(){var p=Grid(1);p.AutoScroll=true;return p;}
+    Label Caption(string text,int size,Color color){return new Label{Text=text,AutoSize=true,MaximumSize=new Size(900,0),Font=new Font("Segoe UI",size),ForeColor=color,Margin=new Padding(0,2,0,4)};}
+    void Add(TableLayoutPanel p,Control c){int row=p.RowCount++;p.RowStyles.Add(new RowStyle(SizeType.AutoSize));c.Dock=DockStyle.Top;p.Controls.Add(c,0,row);}
+    TableLayoutPanel Row(params Control[] controls){var p=Grid(controls.Length);p.AutoSize=true;p.Dock=DockStyle.Top;foreach(var c in controls){p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f/controls.Length));c.Dock=DockStyle.Top;c.Margin=new Padding(0,3,8,5);p.Controls.Add(c);}return p;}
+    void UpdateNotice(string message){updateStatus.Text=message;Report("UPDATE: "+message);}
+
     Label LabelAt(string text,int x,int y,int w,int h,int size,Color color){var l=new Label{Text=text,Left=x,Top=y,Width=w,Height=h,Font=new Font("Segoe UI",size),ForeColor=color};Controls.Add(l);return l;}
-    Button ButtonAt(string text,int x,int y,int w,Func<Task> action){var b=new Button{Text=text,Left=x,Top=y,Width=w,Height=40,FlatStyle=FlatStyle.Flat,BackColor=panel,ForeColor=ink};b.FlatAppearance.BorderSize=0;b.Click+=async(s,e)=>{try{await action();}catch(Exception ex){Report(ex.Message);}};Controls.Add(b);return b;}
+    Button ButtonAt(string text,int x,int y,int w,Func<Task> action){var b=new Button{Text=text,Left=x,Top=y,Width=w,Height=40,FlatStyle=FlatStyle.Flat,BackColor=panel,ForeColor=ink};b.FlatAppearance.BorderSize=0;b.Click+=async(s,e)=>{try{await action();}catch(Exception ex){Report(ex.GetBaseException().Message);}};Controls.Add(b);return b;}
     void Report(string text){if(IsDisposed || Disposing)return;status.Text=text;string line=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"  "+text+Environment.NewLine;log.AppendText(line);if(log.TextLength>12000)log.Text=log.Text.Substring(log.TextLength-8000);
         try{string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BlockPilot-diagnostics.txt");if(File.Exists(path)&&new FileInfo(path).Length>1024*1024)File.WriteAllText(path,"BlockPilot 1.4: older diagnostics rotated.\r\n");File.AppendAllText(path,line);}catch{metrics.Text="Could not save diagnostics beside the app. The activity log remains available here.";}
     }
@@ -377,17 +426,17 @@ public class PilotForm : Form {
     void Busy(bool value){busy=value;foreach(Control c in new Control[]{connect,install,refresh,models,games,goal,armed,budget,detail,step,run,cameraTest,keyTest,shortcutButton})c.Enabled=!value;updateButton.Enabled=!value&&!checkingUpdates;}
     void SavePreferences(){try{preferences.automaticDownloads=autoUpdates.Checked;preferences.goal=goal.Text;preferences.steps=(int)budget.Value;preferences.imageDetail=detail.SelectedIndex;preferences.Save();}catch(Exception e){if(!IsDisposed)updateStatus.Text="Settings could not be saved: "+e.Message;}}
     async Task CheckUpdates(){
-        if(checkingUpdates||busy||IsDisposed)return;checkingUpdates=true;updateButton.Enabled=false;
+        if(checkingUpdates||busy||IsDisposed)return;checkingUpdates=true;updateButton.Enabled=false;updateButton.Text="Checking...";
         try{
-            updateStatus.Text="Checking the BlockPilot update source...";
-            var release=await updater.Check(lifetime.Token);
-            if(Updater.VersionOf(release.version)<=Updater.VersionOf(Updater.CurrentVersion)){updateStatus.Text="Up to date: "+Updater.CurrentVersion+". Auto-download "+(autoUpdates.Checked?"ON":"OFF");return;}
-            updateStatus.Text="Downloading "+release.version+"... current game controls stay unchanged.";
-            await updater.Download(release,AppDomain.CurrentDomain.BaseDirectory,lifetime.Token);
-            pendingRelease=release;updateStatus.Text="Version "+release.version+" downloaded and checksum verified.";updateButton.Text="Install "+release.version+" & restart";
-        }catch(OperationCanceledException){if(!IsDisposed)updateStatus.Text="Update check canceled or timed out; current version unchanged.";}
-        catch(Exception e){if(!IsDisposed)updateStatus.Text="Update unavailable: "+e.Message;}
-        finally{checkingUpdates=false;if(!IsDisposed)updateButton.Enabled=!busy;}
+            UpdateNotice("Checking GitHub for a newer version...");
+            ReleaseInfo release; using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)){timeout.CancelAfter(TimeSpan.FromSeconds(20));release=await updater.Check(timeout.Token);}
+            if(Updater.VersionOf(release.version)<=Updater.VersionOf(Updater.CurrentVersion)){UpdateNotice("Up to date: "+Updater.CurrentVersion+". Auto-download "+(autoUpdates.Checked?"ON":"OFF"));return;}
+            updateButton.Text="Downloading...";UpdateNotice("Downloading "+release.version+". Please wait...");
+            using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)){timeout.CancelAfter(TimeSpan.FromSeconds(90));await updater.Download(release,AppDomain.CurrentDomain.BaseDirectory,timeout.Token);}
+            pendingRelease=release;UpdateNotice("Version "+release.version+" downloaded and checksum verified. Click Install to restart.");updateButton.Text="Install "+release.version+" & restart";
+        }catch(OperationCanceledException){if(!IsDisposed)UpdateNotice("The update request timed out or was canceled. Check your connection and try again. Current app unchanged.");}
+        catch(Exception e){if(!IsDisposed)UpdateNotice("Update failed: "+e.GetBaseException().Message+" Retry Check for updates.");}
+        finally{checkingUpdates=false;if(!IsDisposed){updateButton.Enabled=!busy;updateButton.Text=pendingRelease==null?"Check for updates":"Install "+pendingRelease.version+" & restart";}}
     }
     CancellationToken Begin(int seconds){Busy(true);cancellationReason=null;work=new CancellationTokenSource(TimeSpan.FromSeconds(seconds));return work.Token;}
     void Finish(){monitoring=false;if(executor!=null)executor.Release();executor=null;var old=work;work=null;if(old!=null)old.Dispose();if(!IsDisposed)Busy(false);}
@@ -474,3 +523,8 @@ public static class Program {
     }
 }
 }
+
+
+
+
+
