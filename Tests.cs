@@ -63,7 +63,7 @@ public static class Tests {
         d=D();d.action="look";Check(!Policy.HasInput(d),"zero camera movement recognized as no input");
         d.dx=40;Check(Policy.HasInput(d)&&Policy.Describe(d).Contains("dx=40"),"camera movement reported explicitly");
         d=D();d.duration_ms=0;Check(!Policy.HasInput(d),"zero-duration movement recognized as no input");
-        d=D();d.duration_ms=301;Reject(()=>Policy.Validate(d),"long hold rejected");
+        d=D();d.duration_ms=1001;Reject(()=>Policy.Validate(d),"long hold rejected");
         d=D();d.dx=121;Reject(()=>Policy.Validate(d),"large mouse movement rejected");
         d=D();d.confidence=Double.NaN;Reject(()=>Policy.Validate(d),"NaN confidence rejected");
         d=D();d.slot=0;Reject(()=>Policy.Validate(d),"invalid hotbar slot rejected");
@@ -120,10 +120,14 @@ public static class Tests {
         var saved=Ollama.Json().Deserialize<PilotSettings>(Ollama.Json().Serialize(new PilotSettings{autoPlan=true,model="chosen-model",steps=30}));Check(saved.autoPlan&&saved.model=="chosen-model"&&saved.steps==30,"planning preferences round trip");
         Check(Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Cut tree")&&Policy.ActionGoal("Cut tree","Approach trunk",true).Contains("Approach trunk"),"action retains original objective and advisory subgoal");Check(Policy.ActionGoal("Select slot 3","ignored",false)=="Select slot 3","manual objective unchanged");
         var zero=D();zero.action="look";zero.dx=0;zero.dy=0;Reject(()=>Policy.Gate(zero,true,true,false,1),"zero look cannot pass execution gate");zero=D();zero.duration_ms=0;Reject(()=>Policy.Gate(zero,true,true,false,1),"zero duration cannot pass execution gate");
+        var heldAction=D();heldAction.duration_ms=1000;Policy.Validate(heldAction);Check(true,"one second movement allowed");heldAction.action="attack";heldAction.duration_ms=2000;Policy.Validate(heldAction);Check(true,"two second attack allowed");heldAction.duration_ms=2001;Reject(()=>Policy.Validate(heldAction),"attack duration bounded");heldAction.action="use";heldAction.duration_ms=301;Reject(()=>Policy.Validate(heldAction),"item use keeps short limit");
+        io=new FakeControls();ex=new Executor(io);heldAction.action="attack";heldAction.duration_ms=2000;using(var cancelHold=new CancellationTokenSource()){cancelHold.CancelAfter(100);Reject(()=>ex.Execute(heldAction,true,1,cancelHold.Token),"long attack responds to cancellation");Check(io.events[io.events.Count-1]=="mouse:4","long attack releases on cancellation");}
+        io=new FakeControls();ex=new Executor(io);heldAction.action="move";heldAction.duration_ms=1000;var holdClock=System.Diagnostics.Stopwatch.StartNew();ex.Execute(heldAction,true,1,CancellationToken.None);Check(holdClock.ElapsedMilliseconds>=1000&&io.events[io.events.Count-1]=="key:17:False","one second movement lasts and releases");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 
