@@ -14,6 +14,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace BlockPilot {
+public class DecisionRejectedException : Exception {public DecisionRejectedException(string reason):base(reason){}}
 public class Decision {
     public string action { get; set; }
     public string direction { get; set; }
@@ -49,6 +50,21 @@ public static class Policy {
       ""confidence"":{""type"":""number"",""minimum"":0,""maximum"":1},
       ""reason"":{""type"":""string"",""maxLength"":140}},
       ""required"":[""action"",""direction"",""duration_ms"",""dx"",""dy"",""slot"",""confidence"",""reason""]}";
+    public static bool RetryRejected(bool live,int failures){return live&&failures>0&&failures<3;}
+    public static object ActionSchema(){
+        var serializer=new JavaScriptSerializer();var variants=new List<object>();
+        foreach(string action in Actions){
+            var schema=serializer.Deserialize<Dictionary<string,object>>(Schema);
+            var props=(Dictionary<string,object>)schema["properties"];
+            props["action"]=new{type="string",@enum=new[]{action}};
+            props["direction"]=new{type="string",@enum=action=="move"?new[]{"forward","back","left","right"}:new[]{"none"}};
+            bool timed=action=="move"||action=="attack"||action=="use"||action=="jump"||action=="wait";
+            props["duration_ms"]=new{type="integer",minimum=timed?1:0,maximum=timed?DurationLimit(action):0};
+            variants.Add(schema);
+        }
+        return new{anyOf=variants};
+    }
+
     public static Decision Parse(string text) {
         if (text == null || text.Length > 4096) throw new Exception("Model response is empty or too large.");
         var j = new JavaScriptSerializer();
@@ -292,11 +308,11 @@ public class Ollama : IDisposable {
             "Controls: move holds WASD; look moves the mouse; attack holds LEFT mouse to mine/break a targeted block or hit; use holds RIGHT mouse to place/use an item; hotbar selects a slot. " +
             "For chopping/mining a clearly targeted reachable block, choose attack with duration_ms=2000, not use or zero look. For clear walking choose up to 1000ms. Use shorter holds near obstacles. " +
             "A block may take multiple holds to break; inspect fresh images and never claim it broke without visible evidence. Keep reason to a short phrase.";
-        var d=await Request("api/chat",new {model=model,stream=false,keep_alive="10m",format=Json().DeserializeObject(Policy.Schema),
+        var d=await Request("api/chat",new {model=model,stream=false,keep_alive="10m",format=Policy.ActionSchema(),
             messages=new object[]{new {role="system",content=system},new {role="user",content="Goal: "+goal+"\nRecent executed actions (verify effects visually): "+history,images=new [] {image}}},
             options=new {temperature=0.1,num_predict=192,num_ctx=4096}},token);
         if(d.ContainsKey("done_reason") && (string)d["done_reason"]=="length")throw new Exception("Reply reached its token cap. No action sent. Use the Instruct model.");
-        return Policy.Parse((string)((Dictionary<string,object>)d["message"])["content"]);
+        try{return Policy.Parse((string)((Dictionary<string,object>)d["message"])["content"]);}catch(Exception e){throw new DecisionRejectedException("Invalid model reply: "+e.Message);}
     }
     public string LastPlanReason {get;private set;}
     public async Task<string> Plan(string model,string objective,string image,string history,CancellationToken token){
@@ -510,14 +526,21 @@ public class PilotForm : Form {
             if(Native.GetForegroundWindow()!=target || !Native.IsGame(target))throw new Exception("Selected Minecraft window is not focused. Nothing was sent.");
             sessionEnd=Stopwatch.GetTimestamp()+3600L*Stopwatch.Frequency;monitoring=live;
             if(live)Report(Native.InputDiagnostics(target));
-            int sent=0,idleDecisions=0;string outcome="",subgoal=task;bool planning=autoPlan.Checked,replan=true;history.Clear();
+            int sent=0,idleDecisions=0,rejectedDecisions=0;string outcome="",subgoal=task;bool planning=autoPlan.Checked,replan=true;history.Clear();
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();long observed=Stopwatch.GetTimestamp();string image;
                 using(var bmp=Native.Capture(target,width)){image=Native.Image64(bmp);var old=preview.Image;preview.Image=(Bitmap)bmp.Clone();if(old!=null)old.Dispose();}
                 if(planning && (replan || i%12==0)){replan=false;Report("Planning the next short goal...");subgoal=await api.Plan(model,task,image,String.Join("; ",history.ToArray()),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,width)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
                 decision.Text="Image captured. Waiting for the model...";
                 Report("Reading game view "+(i+1)+" / "+count+" ("+(live?"live":"preview")+")...");
-                var d=await api.Decide(model,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token);
+                Decision d;
+                try{d=await api.Decide(model,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token);rejectedDecisions=0;}
+                catch(DecisionRejectedException error){
+                    rejectedDecisions++;Report("REJECTED (no input): "+error.Message);
+                    if(!Policy.RetryRejected(live,rejectedDecisions)){outcome="Model returned invalid actions. "+error.Message;break;}
+                    history.Enqueue("Correct the previous reply: "+error.Message+". Move must have forward/back/left/right. Respect action-specific durations. Do not guess if uncertain.");while(history.Count>3)history.Dequeue();
+                    Report("Retrying with a fresh game image ("+rejectedDecisions+"/2).");continue;
+                }
                 token.ThrowIfCancellationRequested();long age=(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency;
                 decision.Text=Policy.Describe(d)+" | "+d.reason;
                 metrics.Text="Decision "+(i+1)+" / "+count+"   �   "+(age/1000.0).ToString("F1")+"s   �   Confidence "+d.confidence.ToString("P0")+"   �   "+(live?"LIVE":"PREVIEW - no input");
@@ -545,6 +568,8 @@ public static class Program {
     }
 }
 }
+
+
 
 
 

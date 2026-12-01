@@ -73,3 +73,10 @@ Move/wait supports up to 1000ms; attack supports up to 2000ms. Item use and jump
 
 ## 1.6.7: extended autonomous sessions
 Default budget 500 decisions, adjustable 1-10000; existing settings migrate once to 500 and subsequent choices persist. Live session cap is one hour (including inference and input), replacing two minutes; Preview remains one decision. Scheduled planner refresh is every 12 cycles, replacing four; no-progress can trigger earlier replanning. Each action still uses a fresh capture. Explicit model stops, low confidence, stale observations, no-progress pauses, F8 and focus guards remain. Limits ending a session do not establish objective completion. No unattended one-hour in-game validation has been performed.
+
+## 1.6.8: action-specific schema and bounded recovery
+The 1.6.7 installed log showed an out-of-limits reply then move with direction none. New schema has eight action variants: move direction excludes none; each action has its own duration limit. Invalid replies are rejected and Live may retry twice with a fresh capture and validation feedback. Preview reports invalid replies without retrying. No direction is guessed and stale/focus guards remain.
+
+Validation: 105 checks passed, including 500 simulated model-to-input cycles (450 valid dispatches with releases, 50 rejected malformed moves without input). A separate real Ollama 4B text-only schema probe returned six structurally valid outputs: forward, left, attack, hotbar and stop matched requests; use incorrectly returned move right. This demonstrates output-format compatibility but also a semantic model limitation. It is NOT a real Minecraft or visual-perception test. No desktop-control tool was available and the session process view did not expose Minecraft. Live autonomous task completion remains unverified.
+
+Highest-priority next validation: real captured-game observations, aiming/movement calibration, sustained-mining completion checks, and repeatable short-task success rates. Do not equate passing synthetic tests with a working autonomous player.

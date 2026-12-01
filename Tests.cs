@@ -124,10 +124,19 @@ public static class Tests {
         io=new FakeControls();ex=new Executor(io);heldAction.action="attack";heldAction.duration_ms=2000;using(var cancelHold=new CancellationTokenSource()){cancelHold.CancelAfter(100);Reject(()=>ex.Execute(heldAction,true,1,cancelHold.Token),"long attack responds to cancellation");Check(io.events[io.events.Count-1]=="mouse:4","long attack releases on cancellation");}
         io=new FakeControls();ex=new Executor(io);heldAction.action="move";heldAction.duration_ms=1000;var holdClock=System.Diagnostics.Stopwatch.StartNew();ex.Execute(heldAction,true,1,CancellationToken.None);Check(holdClock.ElapsedMilliseconds>=1000&&io.events[io.events.Count-1]=="key:17:False","one second movement lasts and releases");
         var legacyBudget=new PilotSettings{steps=30};legacyBudget.UpgradeBudgets();Check(legacyBudget.steps==500,"old budget migrates to 500");legacyBudget.steps=2000;legacyBudget.UpgradeBudgets();Check(legacyBudget.steps==2000,"custom budget survives subsequent startups");
+        var schemaRoot=Ollama.Json().Deserialize<Dictionary<string,object>>(Ollama.Json().Serialize(Policy.ActionSchema()));int schemaCases=0;
+        foreach(var item in (System.Collections.IEnumerable)schemaRoot["anyOf"]){var branch=(Dictionary<string,object>)item;var props=(Dictionary<string,object>)branch["properties"];var actionProp=(Dictionary<string,object>)props["action"];string name=null;foreach(var a in (System.Collections.IEnumerable)actionProp["enum"])name=(string)a;var directionProp=(Dictionary<string,object>)props["direction"];bool allowsNone=false;foreach(var direction in (System.Collections.IEnumerable)directionProp["enum"])if((string)direction=="none")allowsNone=true;Check(allowsNone!=(name=="move"),"schema direction rules for "+name);var durationProp=(Dictionary<string,object>)props["duration_ms"];bool timed=name=="move"||name=="attack"||name=="use"||name=="jump"||name=="wait";Check((int)durationProp["maximum"]==(timed?Policy.DurationLimit(name):0),"schema duration rules for "+name);schemaCases++;}Check(schemaCases==8,"all action variants constrained");
+        Check(Policy.RetryRejected(true,1)&&Policy.RetryRejected(true,2)&&!Policy.RetryRejected(true,3)&&!Policy.RetryRejected(false,1),"invalid-reply retries bounded and preview never retries");
+        var badMove=D();badMove.direction="none";var badHttp=new FakeHttp(j.Serialize(new{message=new{content=j.Serialize(badMove)},done_reason="stop"}));
+        using(var badApi=new Ollama(badHttp)){bool typed=false;try{badApi.Decide("test","move","image","",CancellationToken.None).GetAwaiter().GetResult();}catch(DecisionRejectedException){typed=true;}Check(typed,"missing movement direction enters recoverable rejection path");}
+        int validCycles=0,invalidCycles=0;var simIo=new FakeControls();var simExecutor=new Executor(simIo);var simHttp=new FakeHttp("");
+        using(var simApi=new Ollama(simHttp)){for(int cycle=0;cycle<500;cycle++){var command=D();command.duration_ms=1;if(cycle%2==0)command.action="attack";bool invalid=cycle%10==0;if(invalid){command.action="move";command.direction="none";}simHttp.response=j.Serialize(new{message=new{content=j.Serialize(command)},done_reason="stop"});int beforeEvents=simIo.events.Count;try{var reply=simApi.Decide("test","test","image","",CancellationToken.None).GetAwaiter().GetResult();simExecutor.Execute(reply,true,1,CancellationToken.None);validCycles++;}catch(DecisionRejectedException){if(simIo.events.Count!=beforeEvents)throw new Exception("Rejected reply sent input");invalidCycles++;}}}
+        Check(validCycles==450&&invalidCycles==50&&simIo.events.Count==900,"500-cycle simulated model-to-input integration: valid actions released, invalid actions send nothing");
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 
