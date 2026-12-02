@@ -19,14 +19,15 @@ public class PilotSettings {
     public int imageDetail {get;set;} public bool extendedBudgets {get;set;}
     public bool motionCommands {get;set;} public string plannerModel {get;set;}
     public int pixelsPer90 {get;set;} public int millisecondsPerBlock {get;set;}
-    public PilotSettings(){automaticDownloads=true;steps=500;motionCommands=true;pixelsPer90=180;millisecondsPerBlock=250;}
+    public bool efficientControl {get;set;} public string walkCalibrationAt {get;set;}
+    public PilotSettings(){automaticDownloads=true;steps=500;motionCommands=true;pixelsPer90=180;millisecondsPerBlock=250;efficientControl=true;}
     public static string PathName {get{return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BlockPilot-settings.json");}}
     public static PilotSettings Load(){try{return Ollama.Json().Deserialize<PilotSettings>(File.ReadAllText(PathName))??new PilotSettings();}catch{return new PilotSettings();}}
     public void UpgradeBudgets(){if(!extendedBudgets){steps=500;extendedBudgets=true;}}
     public void Save(){File.WriteAllText(PathName,Ollama.Json().Serialize(this));}
 }
 public sealed class Updater : IDisposable {
-    public const string CurrentVersion="1.7";
+    public const string CurrentVersion="1.8";
     public const string SourceRoot="https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/";
     public const string ManifestUrl=SourceRoot+"updates/latest.json";
     readonly HttpClient http;
@@ -124,6 +125,7 @@ public sealed class Updater : IDisposable {
             shell=Activator.CreateInstance(type);shortcut=type.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{link});
             Type st=shortcut.GetType();st.InvokeMember("TargetPath",BindingFlags.SetProperty,null,shortcut,new object[]{target});st.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,shortcut,new object[]{root});
             st.InvokeMember("Description",BindingFlags.SetProperty,null,shortcut,new object[]{"BlockPilot local Minecraft controller"});st.InvokeMember("Save",BindingFlags.InvokeMethod,null,shortcut,null);
+            if(!File.Exists(link))throw new IOException("Windows did not create the desktop shortcut file. Use File Explorer to create it manually; the installed app is unchanged.");
             return (string)st.InvokeMember("TargetPath",BindingFlags.GetProperty,null,shortcut,null);
         }finally{if(shortcut!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shortcut);if(shell!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);}
     }

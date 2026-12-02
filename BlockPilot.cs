@@ -279,17 +279,18 @@ public class Executor {
     }
 }
 
-public class Ollama : IDisposable {
+public partial class Ollama : IDisposable {
     readonly HttpClient http;
     public Ollama(HttpMessageHandler handler=null){http=new HttpClient(handler??new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false});http.BaseAddress=new Uri("http://127.0.0.1:11434/");http.Timeout=TimeSpan.FromMinutes(20);}
     public static JavaScriptSerializer Json(){return new JavaScriptSerializer{MaxJsonLength=16*1024*1024};}
     public async Task<Dictionary<string,object>> Request(string path,object data,CancellationToken token) {
+        var requestClock=Stopwatch.StartNew();
         using(var request=new HttpRequestMessage(data==null?HttpMethod.Get:HttpMethod.Post,path)){
             if(data!=null)request.Content=new StringContent(Json().Serialize(data),Encoding.UTF8,"application/json");
             using(var response=await http.SendAsync(request,token)) {
                 string text=await response.Content.ReadAsStringAsync();
                 if(!response.IsSuccessStatusCode)throw new Exception("Ollama: "+text.Substring(0,Math.Min(text.Length,350)));
-                return Json().Deserialize<Dictionary<string,object>>(text);
+                var result=Json().Deserialize<Dictionary<string,object>>(text);Stats.Observe(result,requestClock.Elapsed.TotalSeconds);return result;
             }
         }
     }
@@ -345,8 +346,8 @@ public class Ollama : IDisposable {
         if(d.ContainsKey("done_reason") && (string)d["done_reason"]=="length")throw new Exception("Reply reached its token cap. No action sent. Use the Instruct model.");
         try{return Policy.Parse((string)((Dictionary<string,object>)d["message"])["content"],navigation);}catch(Exception e){throw new DecisionRejectedException("Invalid model reply: "+e.Message);}
     }
-    public async Task<MotionCommand> Command(string model,string goal,string image,string history,CancellationToken token){
-        var response=await Request("api/chat",new{model=model,stream=false,keep_alive="10m",format=Motion.Schema(),messages=new object[]{new{role="system",content=Motion.Prompt},new{role="user",content="Objective/subgoal: "+goal+"\nRecent executed inputs: "+history,images=new[]{image}}},options=new{temperature=0,num_predict=256,num_ctx=4096}},token);
+    public async Task<MotionCommand> Command(string model,string goal,string image,string history,CancellationToken token,bool efficient=false,bool fine=false){
+        var response=await Request("api/chat",new{model=model,stream=false,keep_alive="10m",format=efficient?Motion.EfficientSchema(fine):Motion.Schema(),messages=new object[]{new{role="system",content=efficient?Motion.EfficientPrompt:Motion.Prompt},new{role="user",content="Objective/subgoal: "+goal+"\nRecent executed inputs: "+history,images=new[]{image}}},options=new{temperature=0,num_predict=efficient?192:256,num_ctx=4096}},token);
         try{if(response.ContainsKey("done_reason")&&(string)response["done_reason"]=="length")throw new Exception("Motion reply truncated.");return Motion.Parse((string)((Dictionary<string,object>)response["message"])["content"]);}catch(Exception e){throw new DecisionRejectedException("Invalid motion reply: "+e.Message);}
     }
     public string LastPlanReason {get;private set;}
@@ -361,11 +362,11 @@ public class Ollama : IDisposable {
     public void Dispose(){http.Dispose();}
 }
 
-public class PilotForm : Form {
+public partial class PilotForm : Form {
     readonly Color bg=Color.FromArgb(20,23,27), panel=Color.FromArgb(31,36,42), ink=Color.FromArgb(230,235,239), muted=Color.FromArgb(159,172,184), mint=Color.FromArgb(115,222,177);
     ComboBox models, games, detail; TextBox goal, log; PictureBox preview; Label status, decision, metrics; CheckBox armed;
     Button connect, install, refresh, step, run, stop, cameraTest, keyTest, updateButton, shortcutButton; NumericUpDown budget;
-    CheckBox autoPlan; CheckBox autoUpdates; CheckBox motionCommands; TextBox plannerModel; NumericUpDown pixelsPer90,msPerBlock; Label updateStatus; readonly Updater updater; readonly PilotSettings preferences=PilotSettings.Load();
+    CheckBox autoPlan; CheckBox autoUpdates; CheckBox motionCommands,efficientControl; TextBox plannerModel; NumericUpDown pixelsPer90,msPerBlock; Label updateStatus; readonly Updater updater; readonly PilotSettings preferences=PilotSettings.Load();
     readonly CancellationTokenSource lifetime=new CancellationTokenSource(); System.Windows.Forms.Timer updateTimer; bool checkingUpdates; ReleaseInfo pendingRelease;
     readonly Ollama api=new Ollama(); readonly Queue<string> history=new Queue<string>();
     CancellationTokenSource work; Executor executor; bool busy; volatile bool monitoring; IntPtr target; long sessionEnd; System.Threading.Timer guard; string cancellationReason;
@@ -465,6 +466,7 @@ public class PilotForm : Form {
         Add(maintenance,Caption(Updater.IsInstalled?"Running from the installed folder. Use Repair only if your shortcut is missing.":"Install once, then launch from your desktop. Your settings stay with the app.",10,muted));
         Add(maintenance,Caption("Travel and fine control",18,ink));
         motionCommands=new CheckBox{Text="Use motion commands with Auto-plan",Checked=preferences.motionCommands,ForeColor=ink,Height=30};Add(maintenance,motionCommands);
+        efficientControl=new CheckBox{Text="Adaptive efficiency (turn off for 1.7 behavior)",Checked=preferences.efficientControl,ForeColor=ink,Height=30};Add(maintenance,efficientControl);efficientControl.CheckedChanged+=(s,e)=>SavePreferences();
         Add(maintenance,Caption("Planner / travel model (blank uses the Session model). Fine control uses the Session model.",10,muted));
         plannerModel=new TextBox{Text=preferences.plannerModel??"",MaxLength=160,BackColor=panel,ForeColor=ink};Add(maintenance,plannerModel);
         Add(maintenance,Caption("Calibration estimates: mouse pixels for 90 degrees / milliseconds to walk one block",10,muted));
@@ -475,6 +477,8 @@ public class PilotForm : Form {
         var turnProbe=ButtonAt("Test right 30 degrees",0,0,250,async()=>await TestInput(true,new MotionCommand{command="turn_right",amount=30,phase="travel",target_side="center",path="clear",confidence=1,reason="User-requested calibration test"}));
         var walkProbe=ButtonAt("Test forward 4 blocks",0,0,250,async()=>await TestInput(false,new MotionCommand{command="walk_forward",amount=4,phase="travel",target_side="center",path="clear",confidence=1,reason="User-requested calibration test"}));
         Add(maintenance,Row(turnProbe,walkProbe));Add(maintenance,Caption("Calibration tests send real controls after the countdown. Use open dry ground, enable controls, and switch to Minecraft. F8 stops. Compare the before/after view.",9,muted));
+        Add(maintenance,ButtonAt("Auto-calibrate walking from coordinates",0,0,400,async()=>await AutoCalibrateWalking()));
+        Add(maintenance,Caption("Requires visible Position coordinates and at least 10 blocks of flat dry clear ground. Takes three readings and two 750ms forward holds. Inconsistent readings leave calibration unchanged. Camera angles still use the saved estimate.",9,muted));
         motionCommands.CheckedChanged+=(s,e)=>SavePreferences();plannerModel.Leave+=(s,e)=>SavePreferences();pixelsPer90.ValueChanged+=(s,e)=>SavePreferences();msPerBlock.ValueChanged+=(s,e)=>SavePreferences();
         var activity=Grid(1);activity.RowStyles.Add(new RowStyle(SizeType.Absolute,26));activity.RowStyles.Add(new RowStyle(SizeType.Percent,100));activity.Controls.Add(Caption("Activity",10,muted),0,0);log.Dock=DockStyle.Fill;log.Font=new Font("Consolas",9);activity.Controls.Add(log,0,1);root.Controls.Add(activity,0,4);
         foreach(var c in retained){c.Margin=new Padding(0,2,8,4);c.AccessibleName=String.IsNullOrEmpty(c.AccessibleName)?c.Text:c.AccessibleName;}
@@ -505,8 +509,8 @@ public class PilotForm : Form {
         }else Report("Minecraft not found. Open or restore the actual game (not the launcher), then click Find Minecraft.");
     }
     void UpdateRunState(){run.Enabled=armed.Checked&&!busy;run.Text=armed.Checked?"Run LIVE ("+budget.Value+" steps)":"Enable controls above to Run";}
-    void Busy(bool value){busy=value;foreach(Control c in new Control[]{autoPlan,motionCommands,plannerModel,pixelsPer90,msPerBlock,connect,install,refresh,models,games,goal,armed,budget,detail,step,run,cameraTest,keyTest,shortcutButton})c.Enabled=!value;updateButton.Enabled=!value&&!checkingUpdates;UpdateRunState();}
-    void SavePreferences(){try{preferences.motionCommands=motionCommands.Checked;preferences.plannerModel=plannerModel.Text.Trim();preferences.pixelsPer90=(int)pixelsPer90.Value;preferences.millisecondsPerBlock=(int)msPerBlock.Value;preferences.automaticDownloads=autoUpdates.Checked;preferences.goal=goal.Text;preferences.steps=(int)budget.Value;preferences.autoPlan=autoPlan.Checked;preferences.model=Model();preferences.imageDetail=detail.SelectedIndex;preferences.Save();}catch(Exception e){if(!IsDisposed)updateStatus.Text="Settings could not be saved: "+e.Message;}}
+    void Busy(bool value){busy=value;foreach(Control c in new Control[]{autoPlan,motionCommands,efficientControl,plannerModel,pixelsPer90,msPerBlock,connect,install,refresh,models,games,goal,armed,budget,detail,step,run,cameraTest,keyTest,shortcutButton})c.Enabled=!value;updateButton.Enabled=!value&&!checkingUpdates;UpdateRunState();}
+    void SavePreferences(){try{preferences.efficientControl=efficientControl.Checked;preferences.motionCommands=motionCommands.Checked;preferences.plannerModel=plannerModel.Text.Trim();preferences.pixelsPer90=(int)pixelsPer90.Value;preferences.millisecondsPerBlock=(int)msPerBlock.Value;preferences.automaticDownloads=autoUpdates.Checked;preferences.goal=goal.Text;preferences.steps=(int)budget.Value;preferences.autoPlan=autoPlan.Checked;preferences.model=Model();preferences.imageDetail=detail.SelectedIndex;preferences.Save();}catch(Exception e){if(!IsDisposed)updateStatus.Text="Settings could not be saved: "+e.Message;}}
     async Task CheckUpdates(){
         if(checkingUpdates||busy||IsDisposed)return;checkingUpdates=true;updateButton.Enabled=false;updateButton.Text="Checking...";
         try{
@@ -571,7 +575,9 @@ public class PilotForm : Form {
         bool live=loop && armed.Checked;string model=Model(), task=goal.Text;int count=loop?(int)budget.Value:1, width=detail.SelectedIndex==0?640:960;
         target=((GameWindow)games.SelectedItem).Handle;
         var token=Begin(live?3610:130);executor=new Executor(new GameControls(target));Report("SESSION: mode="+(live?"LIVE":"PREVIEW (NO INPUT)")+", model="+model+", autoPlan="+autoPlan.Checked+", budget="+count);
+        bool efficient=autoPlan.Checked&&motionCommands.Checked&&preferences.efficientControl;var efficiency=new EfficiencySession();int staleDecisions=0;api.Stats.Reset();
         try {
+            if(efficient){Report("Checking vision support and warming selected model(s)...");await api.PrepareVision(model,token);string travel=Motion.SelectModel(model,preferences.plannerModel,false);if(travel!=model)await api.PrepareVision(travel,token);}
             for(int n=5;n>0;n--){Report((live?"LIVE":"PREVIEW")+" starts in "+n+". Switch to Minecraft; release Alt/Ctrl/Shift. F8 cancels.");await Task.Delay(1000,token);}
             if(Native.GetForegroundWindow()!=target || !Native.IsGame(target))throw new Exception("Selected Minecraft window is not focused. Nothing was sent.");
             sessionEnd=Stopwatch.GetTimestamp()+3600L*Stopwatch.Frequency;monitoring=live;
@@ -579,40 +585,45 @@ public class PilotForm : Form {
             int sent=0,idleDecisions=0,rejectedDecisions=0,consecutiveMoves=0;string outcome="",subgoal=task;bool planning=autoPlan.Checked,replan=true,fineControl=false;bool motions=planning&&motionCommands.Checked;string travelModel=Motion.SelectModel(model,preferences.plannerModel,false);history.Clear();
             for(int i=0;i<count;i++){
                 token.ThrowIfCancellationRequested();long observed=Stopwatch.GetTimestamp();string image;
-                using(var bmp=Native.Capture(target,width)){image=Native.Image64(bmp);var old=preview.Image;preview.Image=(Bitmap)bmp.Clone();if(old!=null)old.Dispose();}
-                if(planning && (replan || i%12==0)){replan=false;consecutiveMoves=0;Report("Planning the next short goal...");subgoal=await api.Plan(motions?travelModel:model,task,image,String.Join("; ",history.ToArray()),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,width)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
+                int captureWidth=efficient?EfficiencySession.ImageWidth(width,fineControl,staleDecisions>0||rejectedDecisions>0||efficiency.Review):width;
+                using(var bmp=Native.Capture(target,captureWidth)){image=Native.Image64(bmp);if(efficient)efficiency.Observe(bmp);var old=preview.Image;preview.Image=(Bitmap)bmp.Clone();if(old!=null)old.Dispose();}
+                if(efficient&&efficiency.Pause){outcome="Paused: six movement attempts produced little visible scene change. Check obstruction or controls.";break;}
+                if(planning && (efficient?efficiency.ShouldPlan(i,replan):(replan || i%12==0))){replan=false;consecutiveMoves=0;if(efficient)efficiency.Planned(i);Report("Planning the next short goal...");subgoal=await api.Plan(motions?travelModel:model,task,image,String.Join("; ",history.ToArray())+(efficient?" "+efficiency.Context():""),token);Report("NEXT GOAL: "+subgoal+" | "+api.LastPlanReason);decision.Text="Plan: "+subgoal+" | "+api.LastPlanReason;if(subgoal.Equals("STOP",StringComparison.OrdinalIgnoreCase)){outcome="Planner stopped: "+api.LastPlanReason;if(efficient)outcome+=" | "+await CheckCompletion(model,task,token);break;}observed=Stopwatch.GetTimestamp();using(var fresh=Native.Capture(target,captureWidth)){image=Native.Image64(fresh);var old=preview.Image;preview.Image=(Bitmap)fresh.Clone();if(old!=null)old.Dispose();}}
                 decision.Text="Image captured. Waiting for the model...";
                 Report("Reading game view "+(i+1)+" / "+count+" ("+(live?"live":"preview")+")...");
                 Decision d;MotionPlan motion=null;
                 try{
-                    if(motions){string chosen=Motion.SelectModel(model,preferences.plannerModel,fineControl);var command=await api.Command(chosen,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token);motion=Motion.Compile(command,preferences.pixelsPer90,preferences.millisecondsPerBlock);fineControl=motion.phase=="fine";d=motion.inputs[0];Report("MOTION: "+motion.label+" | model="+chosen+" | "+command.reason);}
+                    if(motions){string chosen=Motion.SelectModel(model,preferences.plannerModel,fineControl);var command=await api.Command(chosen,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray())+(efficient?" "+efficiency.Context():""),token,efficient,fineControl);if(efficient)command=efficiency.Adjust(command);motion=Motion.Compile(command,preferences.pixelsPer90,preferences.millisecondsPerBlock);fineControl=motion.phase=="fine";d=motion.inputs[0];Report("MOTION: "+motion.label+" | model="+chosen+" | "+command.reason);}
                     else d=await api.Decide(model,Policy.ActionGoal(task,subgoal,planning),image,String.Join("; ",history.ToArray()),token,planning);
                     rejectedDecisions=0;
                 }
                 catch(DecisionRejectedException error){
                     rejectedDecisions++;Report("REJECTED (no input): "+error.Message);
                     if(!Policy.RetryRejected(live,rejectedDecisions)){outcome="Model returned invalid actions. "+error.Message;break;}
-                    history.Enqueue("Correct the previous reply: "+error.Message+". Move must have forward/back/left/right. Respect action-specific durations. Do not guess if uncertain.");while(history.Count>3)history.Dequeue();
+                    history.Enqueue("Correct the previous reply: "+error.Message+(motions?". Use command, allowed amount, phase, target_side, path, confidence, reason. No low-level action/direction fields.":". Move must have forward/back/left/right. Respect action-specific durations. Do not guess if uncertain."));while(history.Count>3)history.Dequeue();
                     Report("Retrying with a fresh game image ("+rejectedDecisions+"/2).");continue;
                 }
                 token.ThrowIfCancellationRequested();long age=(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency;
+                if(efficient&&live&&d.action!="stop"&&age>Policy.MaxAgeMs){if(EfficiencySession.RetryStale(live,staleDecisions)){staleDecisions++;efficiency.StaleRetries++;Report("Discarded stale decision without input. Retrying warm model with a fresh view ("+staleDecisions+"/2).");continue;}throw new Exception("Model remained too slow after two fresh-image retries; no stale input sent.");}staleDecisions=0;
                 Report("DECISION: "+Policy.Describe(d)+" | "+d.reason+" | age="+age+"ms, confidence="+d.confidence.ToString("F2"));
                 decision.Text=(motion==null?Policy.Describe(d):motion.label)+" | "+d.reason;
                 metrics.Text="Decision "+(i+1)+" / "+count+"   �   "+(age/1000.0).ToString("F1")+"s   �   Confidence "+d.confidence.ToString("P0")+"   �   "+(live?"LIVE":"PREVIEW - no input");
-                if(d.action=="stop"){outcome="Model chose STOP: "+d.reason;Report(outcome);break;}
+                if(d.action=="stop"){outcome="Model chose STOP: "+d.reason;if(efficient)outcome+=" | "+await CheckCompletion(model,task,token);Report(outcome);break;}
                 if(live){
                     if(!Policy.HasInput(d) && d.action!="wait"){idleDecisions++;if(planning && idleDecisions<3){history.Enqueue("Previous subgoal: "+subgoal+". Action model reports: "+d.reason+". Reassess the original objective and choose its next step.");while(history.Count>3)history.Dequeue();replan=true;Report("NO INPUT: "+Policy.Describe(d)+" | "+d.reason+". Replanning ("+idleDecisions+"/3).");continue;}outcome="Paused after no-progress responses: "+d.reason;Report(outcome);break;}if(Policy.HasInput(d))idleDecisions=0;
-                    await Task.Run(()=>{long inputAge=(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency;if(motion!=null)Motion.Execute(executor,motion,true,inputAge,token);else executor.Execute(d,true,inputAge,token);},token);
-                    history.Enqueue(motion==null?Policy.Describe(d):motion.label);while(history.Count>3)history.Dequeue();
+                    var inputClock=Stopwatch.StartNew();try{await Task.Run(()=>{long inputAge=(Stopwatch.GetTimestamp()-observed)*1000/Stopwatch.Frequency;if(motion!=null)Motion.Execute(executor,motion,true,inputAge,token);else executor.Execute(d,true,inputAge,token);},token);}finally{if(efficient)efficiency.InputMs+=inputClock.ElapsedMilliseconds;}
+                    if(efficient&&motion!=null)efficiency.Executed(motion,0);
+                    history.Enqueue(motion==null?Policy.Describe(d):efficient?Motion.Summary(motion):motion.label);while(history.Count>3)history.Dequeue();
                     if(Policy.HasInput(d))sent++;
-                    consecutiveMoves=d.action=="move"?consecutiveMoves+1:0;if(planning&&Navigation.NeedsReview(consecutiveMoves)){replan=true;history.Enqueue("Three walking actions attempted. Recheck target alignment, distance, ground and progress; do not assume approach succeeded.");while(history.Count>3)history.Dequeue();Report("Reviewing route after three walking actions.");}
+                    consecutiveMoves=d.action=="move"?consecutiveMoves+1:0;if(planning&&!efficient&&Navigation.NeedsReview(consecutiveMoves)){replan=true;history.Enqueue("Three walking actions attempted. Recheck target alignment, distance, ground and progress; do not assume approach succeeded.");while(history.Count>3)history.Dequeue();Report("Reviewing route after three walking actions.");}
                     Report((Policy.HasInput(d)?"Sent ":"Waited: ")+(motion==null?Policy.Describe(d):motion.label));
                 }else{outcome=(motion==null?Policy.Describe(d):motion.label)+". "+d.reason;Report((!Policy.HasInput(d)&&d.action!="wait"?"INVALID MODEL ACTION - zero movement: ":"PREVIEW RESULT: ")+outcome+" Preview never controls the game. Enable controls and use Run LIVE to execute.");}
                 await Task.Delay(200,token);
             }
             if(String.IsNullOrEmpty(outcome))outcome="Session decision budget reached normally. Increase maximum steps for a longer run; objective completion is unverified.";
+            efficiency.Outcome=outcome;
             Report(live?(sent==0?"IMPORTANT - NO INPUT SENT: "+outcome:"LIVE FINISHED: "+sent+" input action(s) sent. Game effect is not verified. "+outcome):"PREVIEW COMPLETE - no controls were sent. "+outcome);
-        }catch(Exception e){Report(Error(e));}finally{Finish();}
+        }catch(Exception e){efficiency.Outcome=Error(e);Report(efficiency.Outcome);}finally{if(efficient){metrics.Text=api.Stats.Summary();Report("EFFICIENCY: "+api.Stats.Summary());try{efficiency.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"BlockPilot-last-session.json"),api.Stats);}catch(Exception e){Report("Session report could not be saved: "+e.Message);}}Finish();}
     }
 }
 public static class Program {

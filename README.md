@@ -1,5 +1,39 @@
-# BlockPilot 1.7
-## Current release: 1.7
+# BlockPilot 1.8
+## Current release: 1.8
+Update through App setup & updates > Check for updates > Install 1.8 & restart. Adaptive efficiency defaults on for Auto-plan with motion commands. Uncheck Adaptive efficiency to restore 1.7 planning behavior. Existing calibration, goal, model and controls preferences are retained. The input policy, Windows controls and executor were compared against the published 1.7 source and are unchanged. Camera/hotbar tests and manual mode keep their existing path.
+
+### Thirteen additions
+| Addition | Behavior |
+| --- | --- |
+| Automatic walking calibration | Reads three visible HUD coordinate positions around two 750ms forward holds. Saves an estimate only when route, confidence, level ground, displacement, direction and consistency checks pass. |
+| Low-progress detection | Compares central scenery before/after movement. Three low-change attempts request replanning; six pause. Animation and lighting can affect this heuristic; it is not position telemetry. |
+| Turn oscillation damping | Reversing turns are reduced to fine adjustments; repeated reversals request a new plan. |
+| Confidence-scaled strides | Model confidence below 0.85 caps requested walking to one estimated block; existing execution confidence guards still apply. |
+| Event-driven replanning | Reassesses on stalled movement, repeated reversal or explicit recovery, with a 24-cycle periodic review. Fresh images still precede every command. |
+| Adaptive image size | Travel uses 480px images; fine control uses the selected 640/960px size. Retries and pending reviews restore detail. Reduced image detail is a tradeoff, not a guaranteed speedup. |
+| Compact prompts and history | Shorter system instructions, 72-character reasons and concise effective-action history. Reply cap is 192 tokens instead of 256. |
+| Phase-specific command schema | Fine-control choices constrain distance/angle and reuse cached schema objects. All 14 command types remain available. |
+| Model preflight and warmup | Checks local vision capability and runs a short model test before countdown; caches successful checks for five minutes. Separate models can still cause loading overhead. |
+| Stale-view recovery | Discards an over-age decision and retries with a fresh view at most twice. It never bypasses the existing eight-second gate or replays stale input. |
+| Efficiency report | Shows model calls, output tokens, inference and loading time; saves BlockPilot-last-session.json with completed commands, elapsed input time (including interrupted execution), replans, corrections, retries and outcome. No screenshots are included or uploaded. |
+| Completion verification | A separate current-image check reports whether the original goal appears complete when a model/planner stops. It never resumes control or overrides STOP; its verdict remains a model assessment. |
+| Contradictory phase correction | A requested turn above five degrees is not shrunk merely because the reply also says fine. Reversal damping still applies. This correction never enlarges near-target walking. |
+
+A shortcut-save error discovered during compatibility testing is also now explicitly reported if Windows returns from Save without creating a file; the app no longer reports success for that case.
+
+### Run walking calibration
+1. Enable Minecraft's displayed Position coordinates yourself. Stand on level, dry, unobstructed ground with at least ten blocks clear ahead. Keep the usual movement settings and avoid sprinting, sneaking or movement effects.
+2. In BlockPilot, enable controls, open App setup & updates, scroll to Travel and fine control, and click Auto-calibrate walking from coordinates.
+3. Switch to Minecraft during the countdown. The app reads coordinates, walks for 750ms, reads again, repeats once and reads the final position. F8 or focus loss cancels.
+4. On success, the walking estimate and measurement timestamp are saved. Unreadable coordinates, uncertain terrain, inconsistent movement or failed persistence retain the old calibration. A stale reading can stop the calibration before movement.
+
+This is model-assisted reading of rounded HUD coordinates, not exact game telemetry. Calibration is an estimate and should be checked with Test forward 4 blocks. Camera calibration remains the saved manual estimate because no dependable angle telemetry is available. No Minecraft code or files are modified. No live calibration was performed during development because the Minecraft desktop was inaccessible.
+
+### Validation
+229 checks passed in both 64-bit and 32-bit runs. Desktop-shortcut COM integration is explicitly skipped where the restricted test environment prevents file creation; normal desktop installation remains unverified. The regression suite covers calibration rejection/acceptance, phase schemas, progress/reversal logic, model capability checks, bounded retries, token statistics, completion parsing, all existing movement and input-release tests, updater handling and interface layout. The retained motion suite exercises 1,116 command/phase/calibration combinations and the earlier 500-cycle simulated input run. Native interface renders were inspected at 900, 1080 and 1280px.
+
+Eight real local Ollama 4B text-description probes returned complete JSON in 66-74 output tokens each. They exercised forward travel, right turn, water refusal, mining, fine walking/aiming, slot selection and menu stopping. Two semantic contradictions (wrong aim axis and large-turn/fine label) are corrected by deterministic checks with regression coverage. A separate synthetic coordinate-image probe read 12, 64, -30 correctly and returned clear=false, correctly preventing calibration on a non-game scene. These are NOT live Minecraft tests. Actual navigation success, visual performance at 480px and end-to-end calibration remain unverified; no measured gameplay speedup is claimed.
+## Earlier release: 1.7
 Auto-plan now uses travel commands followed by fine adjustments. Existing manual actions and input tests retain their low-level execution path. The new motion layer compiles into those same guarded controls. Update in App setup & updates, then Install 1.7 & restart. Existing goals, models and preferences remain; motion commands default on for Auto-plan. Disable Use motion commands with Auto-plan to return to the 1.6.9 planning action format.
 
 The 1.6.9 run log showed repeated 18-pixel turns and 250ms strafes because the model repeatedly classified the target as near. Version 1.7 asks for explicit travel/fine phases instead of applying that near classification to every walking action. Ordinary clear-ground travel is prompted as a four-block stride (1000ms with default estimates), with up to 2000ms per command. Fine control still supports short intentional adjustments. Each completed command is followed by a fresh image; no AI request is made between its input segments.
@@ -44,8 +78,8 @@ Portable Windows controller for Minecraft with local Ollama. No game mods, game-
 
 ## Install once and create a desktop shortcut
 
-1. Close older copies. Download [BlockPilot.exe 1.7](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.7/BlockPilot.exe). No extraction is needed for the executable.
-2. Open BlockPilot.exe and confirm the title says BlockPilot 1.7.
+1. Close older copies. Download [BlockPilot.exe 1.8](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.8/BlockPilot.exe). No extraction is needed for the executable.
+2. Open BlockPilot.exe and confirm the title says BlockPilot 1.8.
 3. Open **App setup & updates**, then click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
 4. Close the portable window and launch the desktop shortcut from now on.
 
@@ -79,7 +113,7 @@ The controller is experimental: no trained combat reflexes, pathfinding, automat
 
 ## Build and verification
 
-Source: BlockPilot.cs, Updates.cs and Motion.cs. Build.cmd uses the Windows .NET Framework C# compiler. Run-Tests.cmd builds and runs the test suite. Version 1.5 passed 58 tests, including malformed update rejection, bounded downloads, checksum validation, atomic executable replacement, backup retention and settings/log preservation. Windows COM shortcut saving is unavailable in the build sandbox and that integration test is explicitly skipped; shortcut creation must be verified from the normal desktop. A complete restart into a future release has not yet been exercised on the user's installation.
+Source: BlockPilot.cs, Updates.cs, Motion.cs and Efficiency.cs. Build.cmd uses the Windows .NET Framework C# compiler. Run-Tests.cmd builds and runs the test suite. Version 1.5 passed 58 tests, including malformed update rejection, bounded downloads, checksum validation, atomic executable replacement, backup retention and settings/log preservation. Windows COM shortcut saving is unavailable in the build sandbox and that integration test is explicitly skipped; shortcut creation must be verified from the normal desktop. A complete restart into a future release has not yet been exercised on the user's installation.
 
 ## Publishing the next version
 
