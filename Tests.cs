@@ -97,9 +97,9 @@ public static class Tests {
         try{
             string staged=Path.Combine(temp,"fixture.exe"),target=Path.Combine(temp,"BlockPilot.exe");
             byte[] bytes=new byte[2048];bytes[0]=77;bytes[1]=90;bytes[100]=42;File.WriteAllBytes(staged,bytes);
-            var release=new ReleaseInfo{version="1.7",size=bytes.Length,sha256=Updater.Hash(staged),url=Updater.SourceRoot+"releases/1.7/BlockPilot.exe"};
+            var release=new ReleaseInfo{version="99.0",size=bytes.Length,sha256=Updater.Hash(staged),url=Updater.SourceRoot+"releases/99.0/BlockPilot.exe"};
             Updater.Validate(release);Updater.Verify(staged,release);Check(true,"valid checksum verified");
-            release.url="https://evil.example/BlockPilot.exe";Reject(()=>Updater.Validate(release),"untrusted update origin rejected");release.url=Updater.SourceRoot+"releases/1.7/BlockPilot.exe";
+            release.url="https://evil.example/BlockPilot.exe";Reject(()=>Updater.Validate(release),"untrusted update origin rejected");release.url=Updater.SourceRoot+"releases/99.0/BlockPilot.exe";
             release.sha256=new string('0',64);Reject(()=>Updater.Verify(staged,release),"checksum mismatch rejected");release.sha256=Updater.Hash(staged);
             using(var update=new Updater(new UpdateHttp(bytes))){string downloaded=update.Download(release,temp,CancellationToken.None).GetAwaiter().GetResult();Check(Updater.Hash(downloaded)==release.sha256,"download staged and verified");}
             File.WriteAllText(target,"OLD APP");File.WriteAllText(Path.Combine(temp,"BlockPilot-settings.json"),"SETTINGS");File.WriteAllText(Path.Combine(temp,"BlockPilot-diagnostics.txt"),"LOGS");
@@ -110,7 +110,7 @@ public static class Tests {
             try{Check(Updater.CreateShortcut(target,temp,link)==target&&File.Exists(link),"Windows desktop-shortcut writer creates correct target");}
             catch(System.Reflection.TargetInvocationException e){if(!(e.InnerException is System.Runtime.InteropServices.COMException))throw;Console.WriteLine("SKIP: Windows shortcut COM save unavailable in this execution environment ("+e.InnerException.HResult.ToString("X")+"). Verify desktop shortcut outside the sandbox.");}
             release.sha256=new string('0',64);Reject(()=>Updater.ReplaceInstalled(temp,staged,release),"bad update rejected before replacement");Check(Updater.Hash(target)!=release.sha256,"installed app survives rejected update");release.sha256=Updater.Hash(staged);
-            using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="1.7","manifest parsed through HTTP");}
+            using(var update=new Updater(new UpdateHttp(System.Text.Encoding.UTF8.GetBytes(j.Serialize(release))))){Check(update.Check(CancellationToken.None).GetAwaiter().GetResult().version=="99.0","manifest parsed through HTTP");}
             var missing=new UpdateHttp(new byte[0]){status=HttpStatusCode.NotFound};using(var update=new Updater(missing)){Reject(()=>update.Check(CancellationToken.None).GetAwaiter().GetResult(),"missing feed handled without modifying app");}
         }finally{foreach(string path in Directory.GetFiles(temp,"*",SearchOption.AllDirectories))File.Delete(path);foreach(string dir in Directory.GetDirectories(temp))Directory.Delete(dir);Directory.Delete(temp);}
         var plannerHttp=new FakeHttp("{\"message\":{\"content\":\"{\\\"goal\\\":\\\"Approach the tree\\\",\\\"reason\\\":\\\"Tree ahead across clear ground\\\"}\"},\"done_reason\":\"stop\"}");
@@ -146,8 +146,57 @@ public static class Tests {
         Reject(()=>Policy.Parse(j.Serialize(walk),true),"old ungrounded movement rejected in auto-plan");Check(Policy.Parse(j.Serialize(walk)).action=="move","manual movement remains supported without target assessment");
         int routeCases=0;foreach(string side in new[]{"left","center","right","not_visible"})foreach(string path in new[]{"clear","blocked","hazard","unknown"})foreach(string distance in new[]{"near","far","unknown"}){var resolved=Navigation.Resolve(walk,side,path,distance);if(resolved.action=="move"&&(side!="center"||path!="clear"||distance=="unknown"))throw new Exception("Blind movement allowed");routeCases++;}Check(routeCases==48,"48 navigation combinations never walk with missing target or unsafe route");
 
+        TestMotion();
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
+    }
+    static MotionCommand M(string name,double amount,string phase="travel"){return new MotionCommand{command=name,amount=amount,phase=phase,target_side="center",path="clear",confidence=.95,reason="Visible clear route"};}
+    static int TotalMs(MotionPlan p){int total=0;foreach(var d in p.inputs)total+=d.duration_ms;return total;}
+    static void TestMotion(){
+        var j=Ollama.Json();int combinations=0;
+        foreach(var entry in Motion.Commands)foreach(double amount in entry.Value)foreach(string phase in new[]{"travel","fine"})foreach(int pixels in new[]{30,180,720})foreach(int milliseconds in new[]{100,250,1000}){
+            var c=M(entry.Key,amount,phase);var parsed=Motion.Parse(j.Serialize(c));var p=Motion.Compile(parsed,pixels,milliseconds);
+            if(p.inputs.Count<1||p.inputs.Count>8)throw new Exception("Unbounded motion");
+            foreach(var d in p.inputs){Policy.Validate(d);if(d.action!="stop"&&d.action!="wait"&&!Policy.HasInput(d))throw new Exception("Empty motion input");}
+            if(Motion.Walking(entry.Key)&&TotalMs(p)>2000)throw new Exception("Unbounded walk");combinations++;
+        }
+        Check(combinations>800,"all motion amounts, phases and calibration extremes compile to valid bounded inputs ("+combinations+" cases)");
+        Check(TotalMs(Motion.Compile(M("walk_forward",4),180,250))==1000,"four-block travel uses one second, no near-target 250ms clamp");
+        Check(TotalMs(Motion.Compile(M("walk_forward",8),180,250))==2000,"eight-block travel uses two seconds");
+        Check(TotalMs(Motion.Compile(M("walk_forward",4,"fine"),180,250))==250,"fine phase limits distance to one estimated block");
+        foreach(var pair in new Dictionary<string,string>{{"walk_forward","forward"},{"walk_back","back"},{"strafe_left","left"},{"strafe_right","right"}})Check(Motion.Compile(M(pair.Key,1),180,250).inputs[0].direction==pair.Value,"motion mapping: "+pair.Key);
+        var right=Motion.Compile(M("turn_right",30),180,250);Check(right.inputs[0].dx==60,"30-degree turn uses saved pixel calibration");
+        Check(Motion.Compile(M("turn_left",30),180,250).inputs[0].dx==-60,"left degree turn sign");
+        Check(Motion.Compile(M("look_up",30),180,250).inputs[0].dy==-60&&Motion.Compile(M("look_down",30),180,250).inputs[0].dy==60,"vertical degree signs");
+        Check(Motion.Compile(M("turn_right",90,"fine"),180,250).inputs[0].dx==10,"fine aiming clamps to five degrees");
+        foreach(string wrong in new[]{"look_up","look_down","turn_right"}){var c=M(wrong,2,"fine");c.target_side="left";var corrected=Motion.Compile(c,180,250).inputs[0];Check(corrected.dx<0&&corrected.dy==0,"target-left evidence corrects mismatched aim: "+wrong);}
+        var wrongLeft=M("turn_left",30);wrongLeft.target_side="right";Check(Motion.Compile(wrongLeft,180,250).inputs[0].dx>0,"target-right evidence corrects wrong horizontal direction");
+        foreach(string side in new[]{"left","right"}){var c=M("walk_forward",4);c.target_side=side;var p=Motion.Compile(c,180,250);Check(p.inputs[0].action=="look"&&Math.Sign(p.inputs[0].dx)==(side=="left"?-1:1),"off-center travel aligns first: "+side);}
+        foreach(string path in new[]{"blocked","hazard","unknown"}){var c=M("walk_forward",4);c.path=path;Check(Motion.Compile(c,180,250).inputs[0].action=="stop","motion rejects "+path+" route");}
+        var unseen=M("walk_forward",4);unseen.target_side="not_visible";Check(Motion.Compile(unseen,180,250).inputs[0].action=="stop","motion rejects unseen target");
+        Reject(()=>Motion.Parse(j.Serialize(new{command="walk_forward",amount=4})),"incomplete motion rejected");
+        Reject(()=>Motion.Parse(j.Serialize(M("walk_forward",999))),"unsupported distance rejected");
+        Reject(()=>Motion.Parse(j.Serialize(M("teleport",1))),"unknown macro rejected");
+        var invalid=M("turn_right",30);invalid.confidence=Double.NaN;Reject(()=>Motion.Validate(invalid),"NaN motion confidence rejected");
+        Reject(()=>Motion.Compile(M("walk_forward",1),0,250),"invalid calibration rejected");
+        var extra=j.Deserialize<Dictionary<string,object>>(j.Serialize(M("turn_right",30)));extra["script"]="ignored";Reject(()=>Motion.Parse(j.Serialize(extra)),"extra motion fields rejected");
+        extra.Remove("script");extra["amount"]="30";Reject(()=>Motion.Parse(j.Serialize(extra)),"string motion amount rejected");
+        var io=new FakeControls();var executor=new Executor(io);var travel=Motion.Compile(M("walk_forward",8),180,250);
+        Reject(()=>Motion.Execute(executor,travel,false,1,CancellationToken.None),"macro preview sends no inputs");Check(io.events.Count==0,"preview macro emitted zero events");
+        Reject(()=>Motion.Execute(executor,travel,true,9000,CancellationToken.None),"stale macro rejected");Check(io.events.Count==0,"stale macro emitted zero events");
+        var low=M("walk_forward",4);low.confidence=.5;Reject(()=>Motion.Execute(executor,Motion.Compile(low,180,250),true,1,CancellationToken.None),"low confidence macro rejected");
+        using(var cancel=new CancellationTokenSource()){cancel.CancelAfter(80);Reject(()=>Motion.Execute(executor,travel,true,1,cancel.Token),"two-second macro cancels during first segment");}Check(io.events.Count==2&&io.events[1]=="key:17:False","canceled macro releases W and skips remaining segments");
+        io=new FakeControls{loseFocusOnDown=true};Reject(()=>Motion.Execute(new Executor(io),travel,true,1,CancellationToken.None),"macro stops on focus loss");Check(io.events.Count==2&&io.events[1]=="key:17:False","focus loss releases macro key");
+        io=new FakeControls{emergency=true};Reject(()=>Motion.Execute(new Executor(io),travel,true,1,CancellationToken.None),"F8 prevents macro start");Check(io.events.Count==0,"F8 macro emitted zero events");
+        io=new FakeControls();Reject(()=>Motion.Execute(new Executor(io),travel,true,7600,CancellationToken.None),"observation age continues across macro segments");Check(io.events.Count==2&&io.events[1]=="key:17:False","stale second segment sends no further input");
+        io=new FakeControls();var clock=System.Diagnostics.Stopwatch.StartNew();Motion.Execute(new Executor(io),travel,true,1,CancellationToken.None);Check(clock.ElapsedMilliseconds>=2000&&io.events.Count==4&&io.events[3]=="key:17:False","two-second travel completes both segments and releases");
+        io=new FakeControls();Motion.Execute(new Executor(io),Motion.Compile(M("turn_left",90),720,250),true,1,CancellationToken.None);Check(io.totalX==-720&&io.totalY==0,"large turn segments sum to calibrated displacement");
+        io=new FakeControls{loseFocusOnMove=true};Reject(()=>Motion.Execute(new Executor(io),right,true,1,CancellationToken.None),"turn stops immediately after focus loss");Check(io.totalX<60,"interrupted turn does not finish displacement");
+        Check(Motion.SelectModel("fine-model","travel-model",false)=="travel-model"&&Motion.SelectModel("fine-model","travel-model",true)=="fine-model"&&Motion.SelectModel("one-model","",false)=="one-model","travel/fine roles select distinct models or same-model default");
+        var legacy=j.Deserialize<PilotSettings>("{\"model\":\"existing\",\"autoPlan\":true,\"steps\":500}");Check(legacy.model=="existing"&&legacy.autoPlan&&legacy.motionCommands&&legacy.pixelsPer90==180&&legacy.millisecondsPerBlock==250,"old settings preserve working choices and gain motion defaults");
+        legacy.plannerModel="travel-model";legacy.pixelsPer90=360;legacy.millisecondsPerBlock=300;var loaded=j.Deserialize<PilotSettings>(j.Serialize(legacy));Check(loaded.plannerModel=="travel-model"&&loaded.pixelsPer90==360&&loaded.millisecondsPerBlock==300,"model roles and calibration persist");
+        var fake=new FakeHttp(j.Serialize(new{message=new{content=j.Serialize(M("walk_forward",4))},done_reason="stop"}));using(var api=new Ollama(fake)){var c=api.Command("travel-model","Approach tree","image","",CancellationToken.None).GetAwaiter().GetResult();Check(TotalMs(Motion.Compile(c,180,250))==1000&&fake.request.Contains("travel-model")&&fake.request.Contains("images"),"motion API uses selected model, image and constrained command schema");}
+        fake=new FakeHttp(j.Serialize(new{message=new{content=j.Serialize(M("walk_forward",4))},done_reason="length"}));using(var api=new Ollama(fake)){bool typed=false;try{api.Command("test","goal","image","",CancellationToken.None).GetAwaiter().GetResult();}catch(DecisionRejectedException){typed=true;}Check(typed,"truncated motion enters bounded rejection recovery");}
     }
 }
 

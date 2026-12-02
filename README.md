@@ -1,4 +1,36 @@
-# BlockPilot 1.6.9
+# BlockPilot 1.7
+## Current release: 1.7
+Auto-plan now uses travel commands followed by fine adjustments. Existing manual actions and input tests retain their low-level execution path. The new motion layer compiles into those same guarded controls. Update in App setup & updates, then Install 1.7 & restart. Existing goals, models and preferences remain; motion commands default on for Auto-plan. Disable Use motion commands with Auto-plan to return to the 1.6.9 planning action format.
+
+The 1.6.9 run log showed repeated 18-pixel turns and 250ms strafes because the model repeatedly classified the target as near. Version 1.7 asks for explicit travel/fine phases instead of applying that near classification to every walking action. Ordinary clear-ground travel is prompted as a four-block stride (1000ms with default estimates), with up to 2000ms per command. Fine control still supports short intentional adjustments. Each completed command is followed by a fresh image; no AI request is made between its input segments.
+
+### Model-accessible commands
+| Command | Amount choices | Unit |
+| --- | --- | --- |
+| walk_forward | 0.25, 0.5, 1, 2, 4, 6, 8 | Estimated blocks |
+| walk_back, strafe_left, strafe_right | 0.25, 0.5, 1, 2, 4 | Estimated blocks |
+| turn_left, turn_right | 2, 5, 15, 30, 45, 90 | Estimated degrees |
+| look_up, look_down | 2, 5, 15, 30 | Estimated degrees |
+| jump | 1 | One jump press |
+| attack | 0.5, 1, 2 | Seconds holding left mouse |
+| use | 0.1, 0.2, 0.3 | Seconds holding right mouse |
+| hotbar | 1 through 9 | Slot |
+| wait | 0.25, 0.5, 1 | Seconds |
+| stop | 0 | End session |
+
+There are 14 command names and 62 command/amount choices. No game coordinates or rotation telemetry are read. Distances and angles depend on saved calibration estimates, mouse settings, terrain, collisions and game state. Movement is capped at two seconds even if a requested distance would take longer. Fine mode caps movement at one estimated block and aiming at five estimated degrees. Off-center walking becomes a turn first. Aiming direction is reconciled with the model-reported target side. Unknown/blocked/hazardous walking routes or missing targets stop walking. These checks cannot correct all visual misperceptions.
+
+### Model roles and calibration
+The Session model handles fine control. App setup & updates > Travel and fine control has an optional Planner / travel model field; enter an installed local model name, or leave blank to use the Session model for both roles. The planner chooses subgoals, the travel role selects larger commands, and a command marked fine hands subsequent decisions to the Session model. Returning to travel hands them back. The first fine command is selected by whichever role was active. Separate models are optional and may add loading latency; unchanged stale-image checks still apply.
+
+Calibration defaults: 180 mouse pixels per 90 degrees and 250 milliseconds per block. They are estimates, not measured on this installation. Saved controls and Test right 30 degrees / Test forward 4 blocks are in the same settings section. Tests require enabled controls, active Minecraft, a five-second countdown and clear dry ground; F8/focus loss cancels. Compare before/after. If a turn achieves half the requested angle, double the pixel value; if walking covers twice the requested distance, halve the millisecond value. These measurements should be made in consistent game conditions. Calibration does not edit Minecraft settings or files.
+
+### Validation and limits
+177 automated checks passed, including 1,116 command/phase/calibration combinations, all movement mappings, multi-segment displacement totals, two-second walking, malformed responses, model-role selection, settings migration, preview isolation, confidence/staleness checks, cancellation, focus loss, key release, updater behavior, and the existing 500-cycle simulated input test. Native interface renders were reviewed at three sizes, including the new settings area. The Windows shortcut COM integration remains explicitly skipped in the restricted environment.
+
+Eight real local Ollama 4B text-description probes exercised travel, right turns, water refusal, mining, fine walking, fine aiming, hotbar and menu stopping. One raw reply chose downward aim despite reporting a target to the left; deterministic horizontal alignment now corrects that mismatch and has regression tests. These probes are NOT real visual/gameplay tests. No accessible Minecraft desktop control or saved game image was available in this session. Exact movement calibration and real-world objective completion require a game run. Do not equate automated checks with guaranteed autonomous play.
+
+## Earlier releases
 ## Changes in 1.5.2
 Compact dark workspace informed by [no-slop-design](https://github.com/agshinrajabov/no-slop-design). Layout containers separate Session from App setup & updates, with a persistent action row. Update checks show progress, log errors, time out after 20 seconds for the feed and 90 seconds for a download, and restore the retry button. Installed copies offer Repair desktop shortcut rather than another installation prompt. Errors show the underlying failure.
 
@@ -12,8 +44,8 @@ Portable Windows controller for Minecraft with local Ollama. No game mods, game-
 
 ## Install once and create a desktop shortcut
 
-1. Close older copies. Download [BlockPilot.exe 1.6.9](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.6.9/BlockPilot.exe). No extraction is needed for the executable.
-2. Open BlockPilot.exe and confirm the title says BlockPilot 1.6.9.
+1. Close older copies. Download [BlockPilot.exe 1.7](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.7/BlockPilot.exe). No extraction is needed for the executable.
+2. Open BlockPilot.exe and confirm the title says BlockPilot 1.7.
 3. Open **App setup & updates**, then click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
 4. Close the portable window and launch the desktop shortcut from now on.
 
@@ -47,7 +79,7 @@ The controller is experimental: no trained combat reflexes, pathfinding, automat
 
 ## Build and verification
 
-Source: BlockPilot.cs and Updates.cs. Build.cmd uses the Windows .NET Framework C# compiler. Run-Tests.cmd builds and runs the test suite. Version 1.5 passed 58 tests, including malformed update rejection, bounded downloads, checksum validation, atomic executable replacement, backup retention and settings/log preservation. Windows COM shortcut saving is unavailable in the build sandbox and that integration test is explicitly skipped; shortcut creation must be verified from the normal desktop. A complete restart into a future release has not yet been exercised on the user's installation.
+Source: BlockPilot.cs, Updates.cs and Motion.cs. Build.cmd uses the Windows .NET Framework C# compiler. Run-Tests.cmd builds and runs the test suite. Version 1.5 passed 58 tests, including malformed update rejection, bounded downloads, checksum validation, atomic executable replacement, backup retention and settings/log preservation. Windows COM shortcut saving is unavailable in the build sandbox and that integration test is explicitly skipped; shortcut creation must be verified from the normal desktop. A complete restart into a future release has not yet been exercised on the user's installation.
 
 ## Publishing the next version
 
