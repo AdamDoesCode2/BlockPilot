@@ -132,10 +132,25 @@ public static class Tests {
         int validCycles=0,invalidCycles=0;var simIo=new FakeControls();var simExecutor=new Executor(simIo);var simHttp=new FakeHttp("");
         using(var simApi=new Ollama(simHttp)){for(int cycle=0;cycle<500;cycle++){var command=D();command.duration_ms=1;if(cycle%2==0)command.action="attack";bool invalid=cycle%10==0;if(invalid){command.action="move";command.direction="none";}simHttp.response=j.Serialize(new{message=new{content=j.Serialize(command)},done_reason="stop"});int beforeEvents=simIo.events.Count;try{var reply=simApi.Decide("test","test","image","",CancellationToken.None).GetAwaiter().GetResult();simExecutor.Execute(reply,true,1,CancellationToken.None);validCycles++;}catch(DecisionRejectedException){if(simIo.events.Count!=beforeEvents)throw new Exception("Rejected reply sent input");invalidCycles++;}}}
         Check(validCycles==450&&invalidCycles==50&&simIo.events.Count==900,"500-cycle simulated model-to-input integration: valid actions released, invalid actions send nothing");
+        foreach(var mapping in new Dictionary<string,int>{{"forward",17},{"back",31},{"left",30},{"right",32}}){var keyIo=new FakeControls();var action=D();action.direction=mapping.Key;action.duration_ms=1;new Executor(keyIo).Execute(action,true,1,CancellationToken.None);Check(keyIo.events.Count==2&&keyIo.events[0]=="key:"+mapping.Value+":True"&&keyIo.events[1]=="key:"+mapping.Value+":False","WASD mapping and release: "+mapping.Key);}
+        var walk=D();walk.duration_ms=1000;
+        var turnRight=Navigation.Resolve(walk,"right","clear","far");Check(turnRight.action=="look"&&turnRight.dx>0&&turnRight.duration_ms==0,"target right produces turn not forward movement");
+        var turnLeft=Navigation.Resolve(walk,"left","clear","near");Check(turnLeft.action=="look"&&turnLeft.dx<0,"target left turns left");
+        Check(Navigation.Resolve(walk,"center","clear","near").duration_ms==250,"near target shortens move");Check(Navigation.Resolve(walk,"center","clear","far").duration_ms==1000,"clear distant target retains one second movement");Check(walk.action=="move"&&walk.duration_ms==1000,"navigation leaves requested object unchanged");
+        foreach(string path in new[]{"blocked","hazard","unknown"})Check(Navigation.Resolve(walk,"center",path,"far").action=="stop","no walking on "+path+" route");
+        Check(Navigation.Resolve(walk,"not_visible","clear","far").action=="stop","missing target prevents blind approach");Check(Navigation.Resolve(walk,"center","clear","unknown").action=="stop","unknown distance stops approach");
+        Reject(()=>Navigation.Resolve(walk,"somewhere","clear","far"),"invalid target location rejected");Check(!Navigation.NeedsReview(2)&&Navigation.NeedsReview(3),"route reviewed after third consecutive move");
+        var navRaw=j.Deserialize<Dictionary<string,object>>(j.Serialize(walk));navRaw["target_side"]="right";navRaw["path"]="clear";navRaw["distance"]="far";
+        var navHttp=new FakeHttp(j.Serialize(new{message=new{content=j.Serialize(navRaw)},done_reason="stop"}));using(var navApi=new Ollama(navHttp)){var command=navApi.Decide("test","Approach tree","image","",CancellationToken.None,true).GetAwaiter().GetResult();Check(command.action=="look"&&command.dx>0&&navHttp.request.Contains("target_side"),"grounded API request and parser steer before walking");}
+        navRaw.Remove("distance");Reject(()=>Policy.Parse(j.Serialize(navRaw),true),"grounded movement cannot omit route evidence");
+        Reject(()=>Policy.Parse(j.Serialize(walk),true),"old ungrounded movement rejected in auto-plan");Check(Policy.Parse(j.Serialize(walk)).action=="move","manual movement remains supported without target assessment");
+        int routeCases=0;foreach(string side in new[]{"left","center","right","not_visible"})foreach(string path in new[]{"clear","blocked","hazard","unknown"})foreach(string distance in new[]{"near","far","unknown"}){var resolved=Navigation.Resolve(walk,side,path,distance);if(resolved.action=="move"&&(side!="center"||path!="clear"||distance=="unknown"))throw new Exception("Blind movement allowed");routeCases++;}Check(routeCases==48,"48 navigation combinations never walk with missing target or unsafe route");
+
         CheckUpdateUi(false);CheckUpdateUi(true);
         Console.WriteLine(passed+" tests passed. No real inputs or screenshots used.");
     }
 }
+
 
 
 

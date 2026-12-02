@@ -1,4 +1,4 @@
-# BlockPilot 1.5.2
+# BlockPilot 1.6.9
 ## Changes in 1.5.2
 Compact dark workspace informed by [no-slop-design](https://github.com/agshinrajabov/no-slop-design). Layout containers separate Session from App setup & updates, with a persistent action row. Update checks show progress, log errors, time out after 20 seconds for the feed and 90 seconds for a download, and restore the retry button. Installed copies offer Repair desktop shortcut rather than another installation prompt. Errors show the underlying failure.
 
@@ -12,8 +12,8 @@ Portable Windows controller for Minecraft with local Ollama. No game mods, game-
 
 ## Install once and create a desktop shortcut
 
-1. Close older copies. Download [BlockPilot.exe 1.5.2](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.5.2/BlockPilot.exe). No extraction is needed for the executable.
-2. Open BlockPilot.exe and confirm the title says BlockPilot 1.5.2.
+1. Close older copies. Download [BlockPilot.exe 1.6.9](https://raw.githubusercontent.com/AdamDoesCode2/BlockPilot/main/releases/1.6.9/BlockPilot.exe). No extraction is needed for the executable.
+2. Open BlockPilot.exe and confirm the title says BlockPilot 1.6.9.
 3. Open **App setup & updates**, then click **Install + desktop shortcut**. This copies the executable to `%LOCALAPPDATA%\BlockPilot` and creates a **BlockPilot** shortcut on your desktop.
 4. Close the portable window and launch the desktop shortcut from now on.
 
@@ -80,3 +80,14 @@ The 1.6.7 installed log showed an out-of-limits reply then move with direction n
 Validation: 105 checks passed, including 500 simulated model-to-input cycles (450 valid dispatches with releases, 50 rejected malformed moves without input). A separate real Ollama 4B text-only schema probe returned six structurally valid outputs: forward, left, attack, hotbar and stop matched requests; use incorrectly returned move right. This demonstrates output-format compatibility but also a semantic model limitation. It is NOT a real Minecraft or visual-perception test. No desktop-control tool was available and the session process view did not expose Minecraft. Live autonomous task completion remains unverified.
 
 Highest-priority next validation: real captured-game observations, aiming/movement calibration, sustained-mining completion checks, and repeatable short-task success rates. Do not equate passing synthetic tests with a working autonomous player.
+
+## 1.6.9: highest-priority navigation repair
+The confirmed failure was ten consecutive one-second forward moves followed by a report of being underwater; the user confirmed walking into water. Keyboard mappings are covered by tests. Without the original images we cannot establish whether the initial target/path perception was correct.
+
+Auto-plan move replies now require target position, path condition and distance. The harness converts off-center target moves to a small turn, limits near-target movement to 250ms, and rejects walking when the model reports a missing target, unknown distance, blocked/unknown path or hazard. Clear distant movement remains up to one second. Three consecutive dispatched moves trigger a route/progress review. These checks depend on the model's visual assessment; they cannot guarantee water detection or successful navigation. Manual mode retains its existing action format.
+
+Decision diagnostics include effective action and navigation evidence. The Session tab has Save game view for debugging (scroll the observation pane if needed). It saves the currently displayed preview beside the executable as BlockPilot-last-view.png only when clicked; it does not take a new capture or upload the image.
+
+Verification: 126 automated checks passed, including all four movement mappings/releases, 48 navigation evidence combinations, malformed reply recovery, simulated 500-cycle execution, update UI behavior and layout checks at three window widths. Six real local Ollama 4B text-description probes produced correct harness outcomes for left/right targets, water, near/far targets and a missing target. These were text-only descriptions, not visual/gameplay validation. Native UI renders were reviewed. Windows shortcut COM integration is explicitly skipped in the restricted test environment. No desktop-control tool or accessible Minecraft window was available for a live game test; autonomous objective completion remains unverified.
+
+To validate: update and restart; enable Auto-plan; use a short objective such as approaching a visible tree on dry ground; Preview, then enable controls and Run. F8 stops. If the scene is misread, stop and use Save game view for debugging so the exact displayed image can be compared with the diagnostic reason.
